@@ -11,6 +11,7 @@ extern "C" {
 #define APP_CONFIG_SSID_MAX_LEN  33
 #define APP_CONFIG_PASS_MAX_LEN  65
 #define APP_CONFIG_ROOM_MAX_LEN  64
+#define APP_CONFIG_AC_IP_MAX_LEN 16
 
 /**
  * @brief Initialize NVS flash and configuration storage.
@@ -94,6 +95,18 @@ int app_config_get_rotation(void);
  * @brief Save OLED display rotation to NVS (0..3).
  */
 esp_err_t app_config_set_rotation(int rot);
+
+/**
+ * @brief Read ECHONET Lite AC IPv4 address from NVS ("app_cfg"/"ac_ip").
+ * @return ESP_OK if found, ESP_ERR_NOT_FOUND if unset.
+ */
+esp_err_t app_config_get_ac_ip(char *buf, size_t max_len);
+
+/**
+ * @brief Save ECHONET Lite AC IPv4 address to NVS ("app_cfg"/"ac_ip").
+ *        Empty string clears the key.
+ */
+esp_err_t app_config_set_ac_ip(const char *ip);
 
 #ifdef __cplusplus
 }

@@ -1,20 +1,23 @@
 # esp_sonos_remote
 
-ESP32-S3-WROOM-1-N16R8 + 1.3インチ SH1106 I2C OLED + EC11 ロータリーエンコーダ一体型モジュールで動作する、**ローカルLAN完結型 Sonos リモコン**（ESP-IDF v5.x）です。
+ESP32-S3-WROOM-1-N16R8 + 1.3インチ SH1106 I2C OLED + EC11 ロータリーエンコーダ一体型モジュールで動作する、**ローカルLAN完結型 Sonos リモコン + Matter / ECHONET Lite スマートプラグコントローラ**（ESP-IDF v5.x + ESP-Matter）です。
 
-同一Wi-Fiセグメント上の Sonos スピーカーを **UPnP / SSDP + SOAP（ポート 1400）** で直接検出・制御するため、Sonos クラウドアカウント認証（OAuth）や外部サーバーは不要です。
+同一Wi-Fiセグメント上の Sonos スピーカー（UPnP / SSDP + SOAP ポート 1400）、Sharp エアコン（ECHONET Lite UDP 3610）、および Matter 対応スマートプラグ（Tapo P110M 等）をローカル直接制御するため、クラウド認証や外部サーバーは不要です。
 
 ---
 
 ## 主な機能
 
-- **再生コントロール**: 再生 / 一時停止、ミュート切替、曲送り / 曲戻し
+- **再生コントロール**: 再生 / 一時停止、曲送り / 曲戻し
 - **レスポンス重視の音量操作**: EC11 エンコーダの回転を OLED へ即時反映（楽観的UI）し、120ms デバウンス後にバックグラウンドタスクから Sonos へ送信
 - **部屋選択 & グループ対応**: SSDP + `ZoneGroupTopology` で全ルームを自動検出し、選択したルームを NVS に記憶。グループ全体音量（`Group`）と個別音量（`Solo`）を切替可能
 - **Sonos お気に入り（Favorites `FV:2`）再生**: お気に入り一覧を名前昇順で取得・表示し、トラック・ラジオ・プレイリスト/コンテナ（キュー経由フォールバック対応）を本体から再生
 - **4 方向画面回転（0° / 90° / 180° / 270°）**: 横画面（128×64）・縦画面（64×128）の両レイアウトに対応し、回転設定を NVS に保存
 - **日本語 1:1 ドットバイドット表示**: スケーリングなしの X11 ビットマップ日本語フォント（12×13 / 14×14）をフラッシュ上の `fonts` パーティションに格納し、長い曲名は横スクロール（マーキー）表示
-- **SoftAP Web 設定ポータル**: Wi-Fi 未設定時やメニューから `SonosRemote-Setup` AP を起動し、スマートフォン等のブラウザ（`http://192.168.4.1/`）から Wi-Fi や各種設定を NVS へ保存可能
+- **SoftAP Web 設定ポータル**: Wi-Fi 未設定時やメニューから `SonosRemote-Setup` AP を起動し、スマートフォン等のブラウザ（`http://192.168.4.1/`）から Wi-Fi・AC IP・各種設定を NVS へ保存可能
+- **Matter スマートプラグ連携（ECHONET Lite + 手動トリガ）**:
+  - バックグラウンドでエアコン運転状態（ECHONET Lite）を監視し、電源変化に連動して **第1スマートプラグを双方向（OFF↔ON）制御**
+  - ホーム画面の `PSH` 長押しで **第2スマートプラグへ 1-way ON（OFF→ON）コマンド送信**
 - **OLED 自動スリープ**: 無操作時に OLED を自動消灯し、次の操作でスムーズに復帰（焼き付き防止）
 
 ---
@@ -54,7 +57,7 @@ ESP32-S3-N16R8 では **GPIO35〜37 が Octal PSRAM に使用される** ため�
 | :--- | :--- |
 | **EC11 回転（CW / CCW）** | 音量アップ / ダウン（`±vol_step`、0〜100%） |
 | **PSH 短押し** | 再生 / 一時停止（Play / Pause） |
-| **PSH 長押し** | ミュート切替（Mute Toggle） |
+| **PSH 長押し** | 第2スマートプラグ ON 送信（Matter 1-way OFF→ON） |
 | **CON 短押し** | 次の曲（Next） |
 | **BAK 短押し** | 前の曲（Previous） |
 | **CON 長押し** | メインメニューを開く |
@@ -98,6 +101,7 @@ ESP32-S3-N16R8 では **GPIO35〜37 が Octal PSRAM に使用される** ため�
    - **OLED Sleep Timeout**（自動消灯までの秒数: `0〜600`、`0` で無効、デフォルト `45`）
    - **Display Rotation**（画面回転: `0°` / `90°` / `180°` / `270°`、デフォルト `0°`）
    - **Group Volume Mode**（グループ全体音量を操作するかどうかのチェックボックス）
+   - **AC IP Address (ECHONET Lite)**（エアコン電源連動用の監視先 IPv4 アドレス、NVS `"app_cfg"/"ac_ip"` に保存）
 
 > ポータル表示中は OLED が消灯せず、本体の `BAK` ボタンでいつでもキャンセルしてホーム画面へ戻れます。
 
@@ -110,7 +114,7 @@ ESP32-S3-N16R8 では **GPIO35〜37 が Octal PSRAM に使用される** ため�
 - **`jp_12_reg`**（高さ 13px）: `6x13.pcf.gz`（半角英数）+ `12x13ja.pcf.gz`（日本語 12×13px）
 - **`jp_14_reg`**（高さ 14px）: `7x14.pcf.gz` + `7x14-JISX0201.1976-0.pcf.gz` + `k14.pcf.gz`（日本語 14×14px）
 
-生成済みの `main/jp_fonts.bin`（約 558KB）がリポジトリに含まれており、`idf.py flash` 時に `fonts` パーティション（`0x310000`）へ自動書き込みされます。再生成する場合はホストに X11 ビットマップフォントが導入された環境で以下を実行します。
+生成済みの `main/jp_fonts.bin`（約 558KB）がリポジトリに含まれており、`idf.py flash` 時に `fonts` パーティション（`0x430000`）へ自動書き込みされます。再生成する場合はホストに X11 ビットマップフォントが導入された環境で以下を実行します。
 
 ```bash
 python3 tools/gen_jp_fonts.py
@@ -122,25 +126,53 @@ python3 tools/gen_jp_fonts.py
 
 ### 前提環境
 
-- **ESP-IDF v5.x**（v5.3 で動作確認済み）
+- **ESP-IDF v5.x**（v5.3.5 で動作確認済み）
+- **ESP-Matter**（`~/esp/esp-matter`、`export.sh` で `ESP_MATTER_PATH` を設定）
 - Python 3（フォント再生成時のみ）
 
 ### ビルド & フラッシュ
 
 ```bash
-# ESP-IDF 環境の読み込み（環境に合わせてパスを調整）
+# ESP-IDF および ESP-Matter 環境の読み込み（環境に合わせてパスを調整）
 source ~/esp/esp-idf/export.sh
+source ~/esp/esp-matter/export.sh
 
 # ターゲット設定（初回のみ）
 idf.py set-target esp32s3
 
 # （任意）Wi-Fi デフォルト値やピン配置・音量ステップを変更する場合
-# ※ Wi-Fi 設定は書き込み後の SoftAP Web ポータルからも設定可能です
+# ※ Wi-Fi・AC IP 設定は書き込み後の SoftAP Web ポータルからも設定可能です
 idf.py menuconfig
 
 # ビルド・書き込み・シリアルモニタ
+# ※ 初回書き込みやパーティション構成変更時は erase-flash を付けて書き込んでください
 idf.py build
-idf.py -p /dev/ttyACM0 flash monitor
+idf.py -p /dev/ttyACM0 erase-flash flash monitor
+# （2回目以降の通常更新）
+# idf.py -p /dev/ttyACM0 flash monitor
+```
+
+### Matter スマートプラグのペアリング・設定（シリアルコンソール）
+
+`idf.py monitor` 上の CHIP シェルから BLE コミッショニングおよびターゲット設定を行います（設定は NVS `"app_cfg"` に永続化されます）。
+
+```bash
+# BLE 経由でスマートプラグを Wi-Fi + Matter ファブリックへペアリング
+matter esp controller pairing ble-wifi <node_id> <ssid> <password> <pincode> <discriminator>
+
+# 第1スマートプラグ（エアコン連動 OFF<->ON）の登録・確認・テスト
+matter esp target set <node_id> [endpoint_id]
+matter esp target show
+matter esp target test <on|off|toggle>
+
+# 第2スマートプラグ（PSH 長押し 1-way ON）の登録・確認・テスト
+matter esp target2 set <node_id> [endpoint_id]
+matter esp target2 show
+matter esp target2 test <on|off|toggle>
+
+# ECHONET Lite エアコン IP の設定・状態確認（Web ポータルからも設定可能）
+matter esp ac set <ipv4>
+matter esp ac show
 ```
 
 > `sdkconfig` にはメニューコンフィグで入力した Wi-Fi 認証情報が含まれるため、`.gitignore` により Git 管理対象外となっています。
@@ -149,10 +181,13 @@ idf.py -p /dev/ttyACM0 flash monitor
 
 | Name | Type | SubType | Offset | Size | 用途 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `nvs` | data | nvs | `0x9000` | `24KB` (`0x6000`) | Wi-Fi・ルーム・UI設定保存 |
-| `phy_init` | data | phy | `0xf000` | `4KB` (`0x1000`) | PHY 初期化データ |
-| `factory` | app | factory | `0x10000` | `3MB` (`0x300000`) | アプリケーション本体 |
-| `fonts` | data | `0x40` | `0x310000` | `1MB` (`0x100000`) | 日本語ビットマップフォント (`jp_fonts.bin`) |
+| `esp_secure_cert` | `0x3F` | - | `0xD000` | `8KB` (`0x2000`) | Matter 証明書領域（encrypted） |
+| `nvs` | data | nvs | `0x10000` | `64KB` (`0x10000`) | Wi-Fi・Matter・Sonos・UI 設定保存 |
+| `nvs_keys` | data | nvs_keys | `0x20000` | `4KB` (`0x1000`) | NVS 暗号化キー（encrypted） |
+| `phy_init` | data | phy | `0x21000` | `4KB` (`0x1000`) | PHY 初期化データ |
+| `fctry` | data | nvs | `0x22000` | `24KB` (`0x6000`) | Matter ファクトリ情報 |
+| `factory` | app | factory | `0x30000` | `4MB` (`0x400000`) | アプリケーション本体 |
+| `fonts` | data | `0x40` | `0x430000` | `1MB` (`0x100000`) | 日本語ビットマップフォント (`jp_fonts.bin`) |
 
 ---
 
@@ -184,5 +219,8 @@ esp_sonos_remote/
     ├── sonos_ssdp.{h,c}        # LwIP UDP マルチキャスト SSDP 探索
     ├── sonos_xml.{h,c}         # XML/DIDL-Lite パーサ・エンティティ復元・SOAP Fault 解析
     ├── sonos_soap.{h,c}        # Sonos UPnP/SOAP クライアント（再生/音量/ルーム/FV:2）
+    ├── echonet_lite.{h,cpp}    # ECHONET Lite UDP 3610 エアコン運転状態監視
+    ├── matter_controller.{h,cpp} # Matter Controller/Commissioner・スマートプラグ制御・シェル
+    ├── linker.lf               # CHIP/esp_matter/main BSS 外部 PSRAM 配置定義
     └── app_controller.{h,c}    # 画面遷移・音量デバウンス・バックグラウンドポーリング制御
 ```

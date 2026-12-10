@@ -114,8 +114,10 @@ static esp_err_t root_get_handler(httpd_req_t *req)
     char curr_ssid[APP_CONFIG_SSID_MAX_LEN] = {0};
     char curr_pass[APP_CONFIG_PASS_MAX_LEN] = {0};
     char curr_room[APP_CONFIG_ROOM_MAX_LEN] = {0};
+    char curr_ac_ip[APP_CONFIG_AC_IP_MAX_LEN] = {0};
     app_config_get_wifi(curr_ssid, sizeof(curr_ssid), curr_pass, sizeof(curr_pass));
     app_config_get_default_room(curr_room, sizeof(curr_room));
+    app_config_get_ac_ip(curr_ac_ip, sizeof(curr_ac_ip));
     int vol_step = app_config_get_vol_step();
     int sleep_sec = app_config_get_sleep_sec();
     bool group_vol = app_config_get_group_vol_mode();
@@ -123,8 +125,10 @@ static esp_err_t root_get_handler(httpd_req_t *req)
 
     char esc_ssid[128];
     char esc_room[256];
+    char esc_ac_ip[64];
     html_escape(curr_ssid, esc_ssid, sizeof(esc_ssid));
     html_escape(curr_room, esc_room, sizeof(esc_room));
+    html_escape(curr_ac_ip, esc_ac_ip, sizeof(esc_ac_ip));
 
     httpd_resp_set_type(req, "text/html; charset=utf-8");
 
@@ -174,7 +178,7 @@ static esp_err_t root_get_handler(httpd_req_t *req)
         ap_records = NULL;
     }
 
-    char chunk[1600];
+    char chunk[2048];
     snprintf(chunk, sizeof(chunk),
         "<form method='POST' action='/save'>"
         "<div class='card'>"
@@ -204,6 +208,11 @@ static esp_err_t root_get_handler(httpd_req_t *req)
         "<label class='chk'><input type='checkbox' name='group_vol' value='1'%s> Group Volume Mode / グループ音量</label>"
         "<p class='hint'>チェック時はグループ全体、未チェック時は個別スピーカーの音量を操作します。</p>"
         "</div>"
+        "<div class='card'>"
+        "<label>AC IP Address (ECHONET Lite) / エアコン IP アドレス</label>"
+        "<input type='text' name='ac_ip' value='%s' maxlength='15' placeholder='例: 192.168.0.160'>"
+        "<p class='hint'>エアコン電源連動（第1スマートプラグ）の監視先 IPv4 アドレス。</p>"
+        "</div>"
         "<button class='save' type='submit'>保存して再起動 / Save &amp; Reboot</button>"
         "</form></body></html>",
         esc_room, vol_step, sleep_sec,
@@ -211,7 +220,8 @@ static esp_err_t root_get_handler(httpd_req_t *req)
         rotation == 1 ? " selected" : "",
         rotation == 2 ? " selected" : "",
         rotation == 3 ? " selected" : "",
-        group_vol ? " checked" : "");
+        group_vol ? " checked" : "",
+        esc_ac_ip);
     httpd_resp_sendstr_chunk(req, chunk);
     httpd_resp_sendstr_chunk(req, NULL);
     return ESP_OK;
@@ -249,12 +259,14 @@ static esp_err_t save_post_handler(httpd_req_t *req)
     char new_ssid[APP_CONFIG_SSID_MAX_LEN] = {0};
     char new_pass[APP_CONFIG_PASS_MAX_LEN] = {0};
     char new_room[APP_CONFIG_ROOM_MAX_LEN] = {0};
+    char new_ac_ip[APP_CONFIG_AC_IP_MAX_LEN] = {0};
     int new_vol_step = app_config_get_vol_step();
     int new_sleep_sec = app_config_get_sleep_sec();
     int new_rot = app_config_get_rotation();
     bool new_group_vol = false;
     bool has_ssid = false;
     bool has_room = false;
+    bool has_ac_ip = false;
 
     char *saveptr = NULL;
     char *pair = strtok_r(buf, "&", &saveptr);
@@ -275,6 +287,10 @@ static esp_err_t save_post_handler(httpd_req_t *req)
                 url_decode(new_room, val, sizeof(new_room));
                 trim_inplace(new_room);
                 has_room = true;
+            } else if (strcmp(key, "ac_ip") == 0) {
+                url_decode(new_ac_ip, val, sizeof(new_ac_ip));
+                trim_inplace(new_ac_ip);
+                has_ac_ip = true;
             } else if (strcmp(key, "vol_step") == 0) {
                 char tmp[16];
                 url_decode(tmp, val, sizeof(tmp));
@@ -310,6 +326,9 @@ static esp_err_t save_post_handler(httpd_req_t *req)
 
     if (has_room) {
         app_config_set_default_room(new_room);
+    }
+    if (has_ac_ip) {
+        app_config_set_ac_ip(new_ac_ip);
     }
     app_config_set_vol_step(new_vol_step);
     app_config_set_sleep_sec(new_sleep_sec);

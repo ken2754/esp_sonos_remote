@@ -9,6 +9,7 @@
 static const char *TAG = "app_config";
 
 #define NVS_NAMESPACE     "sonos_cfg"
+#define NVS_NS_MATTER_APP "app_cfg"
 #define KEY_WIFI_SSID     "wifi_ssid"
 #define KEY_WIFI_PASS     "wifi_pass"
 #define KEY_LAST_ROOM     "last_room"
@@ -16,6 +17,7 @@ static const char *TAG = "app_config";
 #define KEY_SLEEP_SEC     "sleep_sec"
 #define KEY_GRP_VOL       "grp_vol"
 #define KEY_ROTATION      "rot"
+#define KEY_AC_IP         "ac_ip"
 
 #ifndef CONFIG_SONOS_REMOTE_WIFI_SSID
 #define CONFIG_SONOS_REMOTE_WIFI_SSID ""
@@ -314,6 +316,58 @@ esp_err_t app_config_set_rotation(int rot)
     }
 
     err = nvs_set_u8(handle, KEY_ROTATION, val);
+    if (err == ESP_OK) {
+        err = nvs_commit(handle);
+    }
+    nvs_close(handle);
+    return err;
+}
+
+esp_err_t app_config_get_ac_ip(char *buf, size_t max_len)
+{
+    if (!buf || max_len == 0) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    buf[0] = '\0';
+
+    nvs_handle_t handle;
+    esp_err_t err = nvs_open(NVS_NS_MATTER_APP, NVS_READONLY, &handle);
+    if (err != ESP_OK) {
+        return ESP_ERR_NOT_FOUND;
+    }
+
+    size_t req = max_len;
+    err = nvs_get_str(handle, KEY_AC_IP, buf, &req);
+    nvs_close(handle);
+
+    if (err != ESP_OK || buf[0] == '\0') {
+        buf[0] = '\0';
+        return ESP_ERR_NOT_FOUND;
+    }
+    return ESP_OK;
+}
+
+esp_err_t app_config_set_ac_ip(const char *ip)
+{
+    if (!ip) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    nvs_handle_t handle;
+    esp_err_t err = nvs_open(NVS_NS_MATTER_APP, NVS_READWRITE, &handle);
+    if (err != ESP_OK) {
+        return err;
+    }
+
+    if (ip[0] != '\0') {
+        err = nvs_set_str(handle, KEY_AC_IP, ip);
+    } else {
+        err = nvs_erase_key(handle, KEY_AC_IP);
+        if (err == ESP_ERR_NVS_NOT_FOUND) {
+            err = ESP_OK;
+        }
+    }
+
     if (err == ESP_OK) {
         err = nvs_commit(handle);
     }

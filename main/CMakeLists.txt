@@ -13,7 +13,11 @@ idf_component_register(
         "sonos_soap.c"
         "sonos_xml.c"
         "app_controller.c"
+        "echonet_lite.cpp"
+        "matter_controller.cpp"
     INCLUDE_DIRS "."
+    PRIV_INCLUDE_DIRS "." "${ESP_MATTER_PATH}/examples/common/utils"
+    LDFRAGMENTS "linker.lf"
     REQUIRES
         driver
         esp_wifi
@@ -25,7 +29,14 @@ idf_component_register(
         lwip
         esp_partition
         esp_timer
+        esp_matter
+        esp_matter_console
+        esp_matter_controller
+        chip
+        console
 )
+
+target_compile_options(${COMPONENT_LIB} PRIVATE "-DCHIP_HAVE_CONFIG_H")
 
 if(NOT CMAKE_BUILD_EARLY_EXPANSION)
     if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/jp_fonts.bin")

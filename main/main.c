@@ -7,6 +7,7 @@
 #include "board_pins.h"
 #include "input_mgr.h"
 #include "jp_font.h"
+#include "matter_controller.h"
 #include "oled_gfx.h"
 #include "sh1106.h"
 #include "ui_renderer.h"
@@ -54,7 +55,17 @@ void app_main(void)
     };
     ESP_ERROR_CHECK(input_mgr_init(&in_cfg));
 
-    /* 5. Initialize Wi-Fi STA */
+    /* 5. Initialize Matter Controller & Commissioner BEFORE wifi_mgr_init()
+     *    so esp_matter::start() sets up netif, event loop, and Wi-Fi stack first. */
+    if (oled_err == ESP_OK) {
+        (void)ui_render_boot("Starting Matter...");
+    }
+    esp_err_t matter_err = matter_controller_init();
+    if (matter_err != ESP_OK) {
+        ESP_LOGE(TAG, "Matter controller init failed: %s", esp_err_to_name(matter_err));
+    }
+
+    /* 6. Initialize Wi-Fi STA (atop esp_matter's Wi-Fi stack) */
     if (oled_err == ESP_OK) {
         (void)ui_render_boot("Connecting Wi-Fi...");
     }
@@ -68,6 +79,6 @@ void app_main(void)
         ESP_LOGE(TAG, "Wi-Fi init failed: %s", esp_err_to_name(wifi_err));
     }
 
-    /* 6. Start application controller (UI loop + Sonos worker/poll task) */
+    /* 7. Start application controller (UI loop + Sonos worker/poll task) */
     ESP_ERROR_CHECK(app_controller_start());
 }

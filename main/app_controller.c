@@ -13,6 +13,7 @@
 
 #include "app_config.h"
 #include "input_mgr.h"
+#include "matter_controller.h"
 #include "oled_gfx.h"
 #include "sh1106.h"
 #include "sonos_soap.h"
@@ -351,9 +352,16 @@ static void sonos_worker_task(void *arg)
     int64_t last_poll_ms = 0;
     int64_t last_discover_ms = 0;
     bool initial_discover_done = false;
+    bool ac_monitor_started = false;
 
     while (1) {
         bool wifi_up = wifi_mgr_is_connected();
+
+        /* Start background ECHONET Lite AC monitor once Wi-Fi IP is ready */
+        if (wifi_up && !ac_monitor_started) {
+            ac_monitor_started = true;
+            (void)matter_controller_start_ac_monitor();
+        }
 
         /* Auto-discover once Wi-Fi connects (or retry periodically if 0 rooms) */
         if (wifi_up && !wifi_portal_is_active()) {
@@ -531,25 +539,12 @@ static void handle_home_input(input_event_t evt, int64_t t_ms)
     }
 
     case INPUT_EVT_PSH_LONG: {
-        sonos_cmd_t cmd;
-        memset(&cmd, 0, sizeof(cmd));
-        bool valid = false;
-
-        xSemaphoreTake(s_mutex, portMAX_DELAY);
-        if (s_state.selected_room_idx >= 0 && s_state.selected_room_idx < s_state.room_count) {
-            bool new_mute = !s_state.now_playing.muted;
-            s_state.now_playing.muted = new_mute;
-            s_state.ui_dirty = true;
-            cmd.type = SONOS_CMD_SET_MUTE;
-            cmd.room = s_state.rooms[s_state.selected_room_idx];
-            cmd.group_vol = s_state.group_vol_mode;
-            cmd.value = new_mute ? 1 : 0;
-            valid = true;
-        }
-        xSemaphoreGive(s_mutex);
-
-        if (valid) {
-            enqueue_cmd(&cmd);
+        /* 1-way OFF->ON trigger for Secondary Matter Smart Plug */
+        esp_err_t err = matter_controller_send_plug_cmd(MATTER_PLUG_SLOT_SECONDARY, MATTER_PLUG_CMD_ON);
+        if (err != ESP_OK) {
+            ESP_LOGW(TAG, "Secondary smart plug ON failed: %s", esp_err_to_name(err));
+        } else {
+            ESP_LOGI(TAG, "PSH long-press: sent Matter OnOff::On to secondary plug");
         }
         break;
     }

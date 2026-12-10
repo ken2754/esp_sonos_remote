@@ -1,6 +1,9 @@
-# ESP-IDF Partition Table (16MB Flash)
-# Name,   Type, SubType, Offset,   Size,     Flags
-nvs,      data, nvs,     0x9000,   0x6000,
-phy_init, data, phy,     0xf000,   0x1000,
-factory,  app,  factory, 0x10000,  0x300000,
-fonts,    data, 0x40,    0x310000, 0x100000,
+# ESP-IDF Partition Table (16MB Flash, Matter Controller + Sonos Remote + JP Fonts)
+# Name,           Type, SubType,  Offset,   Size,     Flags
+esp_secure_cert,  0x3F, ,         0xD000,   0x2000,   encrypted
+nvs,              data, nvs,      0x10000,  0x10000,
+nvs_keys,         data, nvs_keys, 0x20000,  0x1000,   encrypted
+phy_init,         data, phy,      0x21000,  0x1000,
+fctry,            data, nvs,      0x22000,  0x6000,
+factory,          app,  factory,  0x30000,  0x400000,
+fonts,            data, 0x40,     0x430000, 0x100000,

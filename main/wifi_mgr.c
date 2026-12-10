@@ -58,7 +58,7 @@ static void wifi_event_handler(void *arg, esp_event_base_t event_base,
             xEventGroupClearBits(s_wifi_events, WIFI_CONNECTED_BIT);
         }
 
-        if (s_reconnect_timer) {
+        if (s_initialized && s_reconnect_timer) {
             esp_timer_stop(s_reconnect_timer);
             esp_timer_start_once(s_reconnect_timer, (uint64_t)s_backoff_ms * 1000ULL);
         }
@@ -113,12 +113,19 @@ esp_err_t wifi_mgr_init(void)
         return err;
     }
 
-    esp_netif_create_default_wifi_sta();
+    /* esp_matter::start() may have already created WIFI_STA_DEF and initialized Wi-Fi */
+    esp_netif_t *sta_netif = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
+    if (!sta_netif) {
+        sta_netif = esp_netif_create_default_wifi_sta();
+    }
 
-    wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
-    err = esp_wifi_init(&cfg);
-    if (err != ESP_OK) {
-        return err;
+    wifi_mode_t cur_mode = WIFI_MODE_NULL;
+    if (esp_wifi_get_mode(&cur_mode) == ESP_ERR_WIFI_NOT_INIT) {
+        wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
+        err = esp_wifi_init(&cfg);
+        if (err != ESP_OK) {
+            return err;
+        }
     }
 
     const esp_timer_create_args_t timer_args = {
@@ -152,30 +159,59 @@ esp_err_t wifi_mgr_init(void)
         return ESP_ERR_NOT_FOUND;
     }
 
-    wifi_config_t wifi_cfg = {0};
-    strlcpy((char *)wifi_cfg.sta.ssid, ssid, sizeof(wifi_cfg.sta.ssid));
-    strlcpy((char *)wifi_cfg.sta.password, pass, sizeof(wifi_cfg.sta.password));
-    wifi_cfg.sta.threshold.authmode = (pass[0] != '\0') ? WIFI_AUTH_WPA2_PSK : WIFI_AUTH_OPEN;
-    wifi_cfg.sta.pmf_cfg.capable = true;
-    wifi_cfg.sta.pmf_cfg.required = false;
+    /* If Matter/Wi-Fi stack already connected to the same SSID, sync IP state directly */
+    wifi_config_t cur_cfg = {0};
+    bool same_cfg = (esp_wifi_get_config(WIFI_IF_STA, &cur_cfg) == ESP_OK &&
+                     strncmp((const char *)cur_cfg.sta.ssid, ssid, sizeof(cur_cfg.sta.ssid)) == 0 &&
+                     strncmp((const char *)cur_cfg.sta.password, pass, sizeof(cur_cfg.sta.password)) == 0);
 
-    err = esp_wifi_set_mode(WIFI_MODE_STA);
-    if (err != ESP_OK) {
-        return err;
-    }
+    if (!same_cfg) {
+        esp_wifi_stop();
 
-    err = esp_wifi_set_config(WIFI_IF_STA, &wifi_cfg);
-    if (err != ESP_OK) {
-        return err;
+        wifi_config_t wifi_cfg = {0};
+        strlcpy((char *)wifi_cfg.sta.ssid, ssid, sizeof(wifi_cfg.sta.ssid));
+        strlcpy((char *)wifi_cfg.sta.password, pass, sizeof(wifi_cfg.sta.password));
+        wifi_cfg.sta.threshold.authmode = (pass[0] != '\0') ? WIFI_AUTH_WPA2_PSK : WIFI_AUTH_OPEN;
+        wifi_cfg.sta.pmf_cfg.capable = true;
+        wifi_cfg.sta.pmf_cfg.required = false;
+
+        err = esp_wifi_set_mode(WIFI_MODE_STA);
+        if (err != ESP_OK) {
+            return err;
+        }
+
+        err = esp_wifi_set_config(WIFI_IF_STA, &wifi_cfg);
+        if (err != ESP_OK) {
+            return err;
+        }
     }
 
     err = esp_wifi_start();
-    if (err != ESP_OK) {
+    if (err != ESP_OK && err != ESP_ERR_WIFI_STATE) {
         return err;
     }
 
-    /* Disable modem sleep for low-latency SSDP multicast and SOAP responses */
-    esp_wifi_set_ps(WIFI_PS_NONE);
+    /* Use MIN_MODEM power save for Wi-Fi + BLE (Matter NimBLE) coexistence */
+    esp_wifi_set_ps(WIFI_PS_MIN_MODEM);
+
+    if (sta_netif) {
+        esp_netif_ip_info_t ip_info = {0};
+        if (esp_netif_get_ip_info(sta_netif, &ip_info) == ESP_OK && ip_info.ip.addr != 0) {
+            char ip_buf[16];
+            snprintf(ip_buf, sizeof(ip_buf), IPSTR, IP2STR(&ip_info.ip));
+            portENTER_CRITICAL(&s_lock);
+            s_connected = true;
+            strlcpy(s_ip_str, ip_buf, sizeof(s_ip_str));
+            portEXIT_CRITICAL(&s_lock);
+            xEventGroupSetBits(s_wifi_events, WIFI_CONNECTED_BIT);
+            ESP_LOGI(TAG, "Wi-Fi already connected, IP: %s", ip_buf);
+        } else {
+            esp_err_t conn_err = esp_wifi_connect();
+            if (conn_err != ESP_OK && conn_err != ESP_ERR_WIFI_CONN && conn_err != ESP_ERR_WIFI_STATE) {
+                ESP_LOGW(TAG, "esp_wifi_connect returned %s", esp_err_to_name(conn_err));
+            }
+        }
+    }
 
     s_initialized = true;
     ESP_LOGI(TAG, "Wi-Fi manager initialized for SSID '%s'", ssid);
