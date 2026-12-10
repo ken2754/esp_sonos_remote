@@ -85,6 +85,16 @@ bool app_config_get_group_vol_mode(void);
  */
 esp_err_t app_config_set_group_vol_mode(bool group_vol);
 
+/**
+ * @brief Get persisted OLED display rotation (0=0°, 1=90°, 2=180°, 3=270°). Default 0.
+ */
+int app_config_get_rotation(void);
+
+/**
+ * @brief Save OLED display rotation to NVS (0..3).
+ */
+esp_err_t app_config_set_rotation(int rot);
+
 #ifdef __cplusplus
 }
 #endif

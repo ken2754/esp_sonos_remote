@@ -119,6 +119,7 @@ static esp_err_t root_get_handler(httpd_req_t *req)
     int vol_step = app_config_get_vol_step();
     int sleep_sec = app_config_get_sleep_sec();
     bool group_vol = app_config_get_group_vol_mode();
+    int rotation = app_config_get_rotation();
 
     char esc_ssid[128];
     char esc_room[256];
@@ -138,7 +139,7 @@ static esp_err_t root_get_handler(httpd_req_t *req)
         ".card{background:#fff;border:1px solid #ddd;border-radius:8px;padding:12px 14px;margin-bottom:12px;}"
         "label{display:block;font-size:13px;font-weight:600;color:#444;margin-top:8px;}"
         "label:first-child{margin-top:0;}"
-        "input[type=text],input[type=password],input[type=number]{width:100%;box-sizing:border-box;padding:8px 10px;margin-top:4px;border:1px solid #ccc;border-radius:5px;font-size:15px;}"
+        "input[type=text],input[type=password],input[type=number],select{width:100%;box-sizing:border-box;padding:8px 10px;margin-top:4px;border:1px solid #ccc;border-radius:5px;font-size:15px;background:#fff;}"
         ".chk{display:flex;align-items:center;gap:8px;margin-top:10px;font-size:14px;font-weight:600;color:#333;}"
         ".chk input{width:18px;height:18px;}"
         ".aps{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px;}"
@@ -173,7 +174,7 @@ static esp_err_t root_get_handler(httpd_req_t *req)
         ap_records = NULL;
     }
 
-    char chunk[1280];
+    char chunk[1600];
     snprintf(chunk, sizeof(chunk),
         "<form method='POST' action='/save'>"
         "<div class='card'>"
@@ -193,12 +194,24 @@ static esp_err_t root_get_handler(httpd_req_t *req)
         "<input type='number' name='vol_step' min='1' max='10' value='%d'>"
         "<label>OLED Sleep Timeout (sec) / 自動消灯秒数 (0=無効)</label>"
         "<input type='number' name='sleep_sec' min='0' max='600' value='%d'>"
+        "<label>Display Rotation / 画面回転</label>"
+        "<select name='rot'>"
+        "<option value='0'%s>0&deg; (Landscape)</option>"
+        "<option value='1'%s>90&deg; (Portrait)</option>"
+        "<option value='2'%s>180&deg; (Landscape Inverted)</option>"
+        "<option value='3'%s>270&deg; (Portrait Inverted)</option>"
+        "</select>"
         "<label class='chk'><input type='checkbox' name='group_vol' value='1'%s> Group Volume Mode / グループ音量</label>"
         "<p class='hint'>チェック時はグループ全体、未チェック時は個別スピーカーの音量を操作します。</p>"
         "</div>"
         "<button class='save' type='submit'>保存して再起動 / Save &amp; Reboot</button>"
         "</form></body></html>",
-        esc_room, vol_step, sleep_sec, group_vol ? " checked" : "");
+        esc_room, vol_step, sleep_sec,
+        rotation == 0 ? " selected" : "",
+        rotation == 1 ? " selected" : "",
+        rotation == 2 ? " selected" : "",
+        rotation == 3 ? " selected" : "",
+        group_vol ? " checked" : "");
     httpd_resp_sendstr_chunk(req, chunk);
     httpd_resp_sendstr_chunk(req, NULL);
     return ESP_OK;
@@ -238,6 +251,7 @@ static esp_err_t save_post_handler(httpd_req_t *req)
     char new_room[APP_CONFIG_ROOM_MAX_LEN] = {0};
     int new_vol_step = app_config_get_vol_step();
     int new_sleep_sec = app_config_get_sleep_sec();
+    int new_rot = app_config_get_rotation();
     bool new_group_vol = false;
     bool has_ssid = false;
     bool has_room = false;
@@ -269,6 +283,10 @@ static esp_err_t save_post_handler(httpd_req_t *req)
                 char tmp[16];
                 url_decode(tmp, val, sizeof(tmp));
                 new_sleep_sec = atoi(tmp);
+            } else if (strcmp(key, "rot") == 0) {
+                char tmp[16];
+                url_decode(tmp, val, sizeof(tmp));
+                new_rot = atoi(tmp);
             } else if (strcmp(key, "group_vol") == 0) {
                 new_group_vol = true;
             }
@@ -295,10 +313,11 @@ static esp_err_t save_post_handler(httpd_req_t *req)
     }
     app_config_set_vol_step(new_vol_step);
     app_config_set_sleep_sec(new_sleep_sec);
+    app_config_set_rotation(new_rot);
     app_config_set_group_vol_mode(new_group_vol);
 
-    ESP_LOGI(TAG, "Settings saved via portal (vol_step=%d, sleep_sec=%d, group_vol=%d). Rebooting in 1.5s...",
-             app_config_get_vol_step(), app_config_get_sleep_sec(), new_group_vol ? 1 : 0);
+    ESP_LOGI(TAG, "Settings saved via portal (vol_step=%d, sleep_sec=%d, rot=%d, group_vol=%d). Rebooting in 1.5s...",
+             app_config_get_vol_step(), app_config_get_sleep_sec(), app_config_get_rotation(), new_group_vol ? 1 : 0);
 
     httpd_resp_set_type(req, "text/html; charset=utf-8");
     httpd_resp_send(req,

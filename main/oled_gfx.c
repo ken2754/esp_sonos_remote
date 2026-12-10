@@ -3,6 +3,7 @@
 #include <string.h>
 
 static uint8_t s_fb[OLED_GFX_FB_SIZE];
+static oled_rotation_t s_rotation = OLED_ROT_0;
 
 /* Compact 5x7 ASCII font (0x20..0x7E), 5 columns per glyph, bit0 = top row */
 static const uint8_t s_font5x7[95][5] = {
@@ -103,6 +104,30 @@ static const uint8_t s_font5x7[95][5] = {
     {0x08, 0x04, 0x08, 0x10, 0x08}, /* '~' */
 };
 
+void oled_gfx_set_rotation(oled_rotation_t rot)
+{
+    s_rotation = (oled_rotation_t)((unsigned)rot & 3U);
+}
+
+oled_rotation_t oled_gfx_get_rotation(void)
+{
+    return s_rotation;
+}
+
+int oled_gfx_width(void)
+{
+    return (s_rotation == OLED_ROT_90 || s_rotation == OLED_ROT_270)
+               ? OLED_GFX_HEIGHT
+               : OLED_GFX_WIDTH;
+}
+
+int oled_gfx_height(void)
+{
+    return (s_rotation == OLED_ROT_90 || s_rotation == OLED_ROT_270)
+               ? OLED_GFX_WIDTH
+               : OLED_GFX_HEIGHT;
+}
+
 void oled_gfx_clear(void)
 {
     memset(s_fb, 0, sizeof(s_fb));
@@ -113,13 +138,37 @@ const uint8_t *oled_gfx_get_fb(void)
     return s_fb;
 }
 
-void oled_gfx_set_pixel(int x, int y, bool on)
+void oled_gfx_set_pixel(int lx, int ly, bool on)
 {
-    if (x < 0 || x >= OLED_GFX_WIDTH || y < 0 || y >= OLED_GFX_HEIGHT) {
+    int lw = oled_gfx_width();
+    int lh = oled_gfx_height();
+    if (lx < 0 || lx >= lw || ly < 0 || ly >= lh) {
         return;
     }
-    size_t idx = (size_t)(y >> 3) * OLED_GFX_WIDTH + (size_t)x;
-    uint8_t mask = (uint8_t)(1U << (y & 7));
+
+    int px, py;
+    switch (s_rotation) {
+    case OLED_ROT_90:
+        px = (OLED_GFX_WIDTH - 1) - ly;
+        py = lx;
+        break;
+    case OLED_ROT_180:
+        px = (OLED_GFX_WIDTH - 1) - lx;
+        py = (OLED_GFX_HEIGHT - 1) - ly;
+        break;
+    case OLED_ROT_270:
+        px = ly;
+        py = (OLED_GFX_HEIGHT - 1) - lx;
+        break;
+    case OLED_ROT_0:
+    default:
+        px = lx;
+        py = ly;
+        break;
+    }
+
+    size_t idx = (size_t)(py >> 3) * OLED_GFX_WIDTH + (size_t)px;
+    uint8_t mask = (uint8_t)(1U << (py & 7));
     if (on) {
         s_fb[idx] |= mask;
     } else {
@@ -129,13 +178,15 @@ void oled_gfx_set_pixel(int x, int y, bool on)
 
 void oled_gfx_hline(int x, int y, int w, bool on)
 {
-    if (w <= 0 || y < 0 || y >= OLED_GFX_HEIGHT) {
+    int lw = oled_gfx_width();
+    int lh = oled_gfx_height();
+    if (w <= 0 || y < 0 || y >= lh) {
         return;
     }
     int x0 = x < 0 ? 0 : x;
     int x1 = x + w;
-    if (x1 > OLED_GFX_WIDTH) {
-        x1 = OLED_GFX_WIDTH;
+    if (x1 > lw) {
+        x1 = lw;
     }
     for (int px = x0; px < x1; px++) {
         oled_gfx_set_pixel(px, y, on);
@@ -144,13 +195,15 @@ void oled_gfx_hline(int x, int y, int w, bool on)
 
 void oled_gfx_vline(int x, int y, int h, bool on)
 {
-    if (h <= 0 || x < 0 || x >= OLED_GFX_WIDTH) {
+    int lw = oled_gfx_width();
+    int lh = oled_gfx_height();
+    if (h <= 0 || x < 0 || x >= lw) {
         return;
     }
     int y0 = y < 0 ? 0 : y;
     int y1 = y + h;
-    if (y1 > OLED_GFX_HEIGHT) {
-        y1 = OLED_GFX_HEIGHT;
+    if (y1 > lh) {
+        y1 = lh;
     }
     for (int py = y0; py < y1; py++) {
         oled_gfx_set_pixel(x, py, on);
@@ -208,7 +261,7 @@ void oled_gfx_progress_bar(int x, int y, int w, int h, int percent_0_100)
 
 void oled_gfx_draw_icon_play(int x, int y, bool on)
 {
-    /* 7x9 right-pointing triangle */
+    /* 5x9 right-pointing triangle */
     for (int col = 0; col < 5; col++) {
         int top = col;
         int len = 9 - col * 2;
@@ -376,10 +429,13 @@ int oled_gfx_draw_text_clipped(int x, int y, int clip_x, int clip_w,
         return 0;
     }
 
+    int lw = oled_gfx_width();
+    int lh = oled_gfx_height();
+
     int clip_x0 = clip_x < 0 ? 0 : clip_x;
     int clip_x1 = clip_x + clip_w;
-    if (clip_x1 > OLED_GFX_WIDTH) {
-        clip_x1 = OLED_GFX_WIDTH;
+    if (clip_x1 > lw) {
+        clip_x1 = lw;
     }
     if (clip_x0 >= clip_x1) {
         return 0;
@@ -406,7 +462,7 @@ int oled_gfx_draw_text_clipped(int x, int y, int clip_x, int clip_w,
                     if (gx + g.width > clip_x0 && gx < clip_x1) {
                         for (int py = 0; py < g.height; py++) {
                             int dy = gy + py;
-                            if (dy < 0 || dy >= OLED_GFX_HEIGHT) {
+                            if (dy < 0 || dy >= lh) {
                                 continue;
                             }
                             const uint8_t *row = bmp + (size_t)py * row_bytes;
@@ -439,7 +495,7 @@ int oled_gfx_draw_text_clipped(int x, int y, int clip_x, int clip_w,
 
 int oled_gfx_draw_text(int x, int y, const jp_font_t *font, const char *utf8, bool on)
 {
-    return oled_gfx_draw_text_clipped(x, y, 0, OLED_GFX_WIDTH, font, utf8, on);
+    return oled_gfx_draw_text_clipped(x, y, 0, oled_gfx_width(), font, utf8, on);
 }
 
 void oled_gfx_draw_text_marquee(int x, int y, int max_w, const jp_font_t *font,

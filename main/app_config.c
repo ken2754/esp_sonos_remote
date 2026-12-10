@@ -15,6 +15,7 @@ static const char *TAG = "app_config";
 #define KEY_VOL_STEP      "vol_step"
 #define KEY_SLEEP_SEC     "sleep_sec"
 #define KEY_GRP_VOL       "grp_vol"
+#define KEY_ROTATION      "rot"
 
 #ifndef CONFIG_SONOS_REMOTE_WIFI_SSID
 #define CONFIG_SONOS_REMOTE_WIFI_SSID ""
@@ -283,6 +284,36 @@ esp_err_t app_config_set_group_vol_mode(bool group_vol)
     }
 
     err = nvs_set_u8(handle, KEY_GRP_VOL, group_vol ? 1 : 0);
+    if (err == ESP_OK) {
+        err = nvs_commit(handle);
+    }
+    nvs_close(handle);
+    return err;
+}
+
+int app_config_get_rotation(void)
+{
+    uint8_t val = 0;
+    nvs_handle_t handle;
+    if (nvs_open(NVS_NAMESPACE, NVS_READONLY, &handle) == ESP_OK) {
+        if (nvs_get_u8(handle, KEY_ROTATION, &val) != ESP_OK || val > 3) {
+            val = 0;
+        }
+        nvs_close(handle);
+    }
+    return (int)val;
+}
+
+esp_err_t app_config_set_rotation(int rot)
+{
+    uint8_t val = (uint8_t)(rot & 3);
+    nvs_handle_t handle;
+    esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READWRITE, &handle);
+    if (err != ESP_OK) {
+        return err;
+    }
+
+    err = nvs_set_u8(handle, KEY_ROTATION, val);
     if (err == ESP_OK) {
         err = nvs_commit(handle);
     }

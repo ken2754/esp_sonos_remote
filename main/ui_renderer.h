@@ -27,28 +27,31 @@ typedef struct {
 } ui_now_playing_t;
 
 /**
- * @brief Render the boot / connecting screen and flush to SH1106.
+ * @brief Render the boot / connecting screen (Landscape 128x64 or Portrait 64x128)
+ *        and flush to SH1106.
  */
 esp_err_t ui_render_boot(const char *status_line);
 
 /**
- * @brief Render the Now Playing screen and flush to SH1106.
- *
- * Layout (128x64):
- *   y=0..13 : Room name + Wi-Fi signal icon, divider at y=14
- *   y=17..32: Play/Pause/Stop icon + scrolling track title (14px)
- *   y=35..48: Artist name (12px, scrolling if long)
- *   y=52..63: Speaker/mute icon + volume progress bar + numeric % or MUTE
+ * @brief Render the Now Playing screen (Landscape 128x64 or Portrait 64x128)
+ *        and flush to SH1106.
  */
 esp_err_t ui_render_now_playing(const ui_now_playing_t *state, int scroll_px);
 
 /**
- * @brief Render a scrollable list menu (4 visible rows with inverted cursor highlight).
+ * @brief Render a scrollable list menu with horizontal marquee scrolling on the
+ *        selected item (4 rows in Landscape 128x64, up to 7 rows in Portrait 64x128).
+ */
+esp_err_t ui_render_menu_scroll(const char *title, const char *const *items,
+                                int count, int selected_idx, int scroll_px);
+
+/**
+ * @brief Render a scrollable list menu (wrapper for ui_render_menu_scroll with scroll_px=0).
  */
 esp_err_t ui_render_menu(const char *title, const char *const *items, int count, int selected_idx);
 
 /**
- * @brief Render a simple multi-line info screen (up to 4 lines below title bar).
+ * @brief Render a multi-line info screen (auto-wraps lines in Portrait 64x128).
  */
 esp_err_t ui_render_info(const char *title, const char *const *lines, int count);
 

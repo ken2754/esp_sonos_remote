@@ -28,7 +28,9 @@ void app_main(void)
                  esp_err_to_name(font_err));
     }
 
-    /* 3. Initialize SH1106 128x64 I2C OLED and clear framebuffer */
+    /* 3. Initialize SH1106 128x64 I2C OLED, apply saved rotation, and clear framebuffer */
+    int rot = app_config_get_rotation();
+    oled_gfx_set_rotation((oled_rotation_t)rot);
     oled_gfx_clear();
     esp_err_t oled_err = sh1106_init(BOARD_PIN_OLED_SDA,
                                      BOARD_PIN_OLED_SCL,
@@ -37,6 +39,7 @@ void app_main(void)
     if (oled_err != ESP_OK) {
         ESP_LOGE(TAG, "SH1106 init failed: %s", esp_err_to_name(oled_err));
     } else {
+        ESP_LOGI(TAG, "OLED initialized (rotation=%d deg)", (rot & 3) * 90);
         (void)ui_render_boot("Starting...");
     }
 

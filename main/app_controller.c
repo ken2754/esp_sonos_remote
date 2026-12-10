@@ -1,5 +1,6 @@
 #include "app_controller.h"
 
+#include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -12,6 +13,7 @@
 
 #include "app_config.h"
 #include "input_mgr.h"
+#include "oled_gfx.h"
 #include "sh1106.h"
 #include "sonos_soap.h"
 #include "sonos_types.h"
@@ -81,10 +83,12 @@ static shared_state_t s_state;
 /* UI-task-only state */
 static app_screen_t s_screen = SCREEN_HOME;
 static app_screen_t s_rooms_return_screen = SCREEN_HOME;
+static app_screen_t s_favs_return_screen = SCREEN_HOME;
 static int s_menu_cursor = 0;
 static int s_rooms_cursor = 0;
 static int s_favs_cursor = 0;
 static int s_scroll_px = 0;
+static int s_rotation = 0;
 static bool s_display_on = true;
 static int s_vol_step = 2;
 static int s_sleep_sec = 45;
@@ -103,6 +107,28 @@ static int clamp_int(int v, int lo, int hi)
     if (v < lo) return lo;
     if (v > hi) return hi;
     return v;
+}
+
+static int compare_favorites_asc(const void *a, const void *b)
+{
+    const sonos_favorite_t *fa = (const sonos_favorite_t *)a;
+    const sonos_favorite_t *fb = (const sonos_favorite_t *)b;
+    const unsigned char *pa = (const unsigned char *)fa->title;
+    const unsigned char *pb = (const unsigned char *)fb->title;
+
+    while (*pa && *pb) {
+        int ca = (*pa < 0x80) ? tolower(*pa) : (int)*pa;
+        int cb = (*pb < 0x80) ? tolower(*pb) : (int)*pb;
+        if (ca != cb) {
+            return ca - cb;
+        }
+        pa++;
+        pb++;
+    }
+    if (*pa != *pb) {
+        return (int)*pa - (int)*pb;
+    }
+    return strcmp(fa->title, fb->title);
 }
 
 static ui_play_state_t map_play_state(sonos_transport_state_t st)
@@ -238,6 +264,13 @@ static void worker_do_load_favorites(const sonos_room_t *room)
 
     int count = 0;
     esp_err_t err = sonos_get_favorites(target_ip, buf, MAX_SONOS_FAVORITES, &count);
+
+    if (err == ESP_OK && count > 1) {
+        if (count > MAX_SONOS_FAVORITES) {
+            count = MAX_SONOS_FAVORITES;
+        }
+        qsort(buf, (size_t)count, sizeof(sonos_favorite_t), compare_favorites_asc);
+    }
 
     xSemaphoreTake(s_mutex, portMAX_DELAY);
     s_state.favs_loading = false;
@@ -532,52 +565,69 @@ static void handle_home_input(input_event_t evt, int64_t t_ms)
     case INPUT_EVT_CON_LONG:
         s_screen = SCREEN_MENU;
         s_menu_cursor = 0;
+        s_scroll_px = 0;
         xSemaphoreTake(s_mutex, portMAX_DELAY);
         s_state.ui_dirty = true;
         xSemaphoreGive(s_mutex);
         break;
 
     case INPUT_EVT_BAK_LONG:
-        s_rooms_return_screen = SCREEN_HOME;
+        s_favs_return_screen = SCREEN_HOME;
+        s_favs_cursor = 0;
+        s_scroll_px = 0;
         xSemaphoreTake(s_mutex, portMAX_DELAY);
-        s_rooms_cursor = (s_state.selected_room_idx >= 0) ? s_state.selected_room_idx : 0;
+        s_state.favs_loading = true;
+        s_state.favs_error = false;
         s_state.ui_dirty = true;
         xSemaphoreGive(s_mutex);
-        s_screen = SCREEN_ROOMS;
+        s_screen = SCREEN_FAVORITES;
+        enqueue_simple_cmd(SONOS_CMD_LOAD_FAVORITES);
         break;
     }
 }
 
 static void handle_menu_input(input_event_t evt)
 {
-    const int menu_count = 6;
+    const int menu_count = 7;
 
     switch (evt) {
     case INPUT_EVT_ROTATE_CW:
         s_menu_cursor = clamp_int(s_menu_cursor + 1, 0, menu_count - 1);
+        s_scroll_px = 0;
         break;
     case INPUT_EVT_ROTATE_CCW:
         s_menu_cursor = clamp_int(s_menu_cursor - 1, 0, menu_count - 1);
+        s_scroll_px = 0;
         break;
     case INPUT_EVT_CON_SHORT:
     case INPUT_EVT_PSH_SHORT:
         if (s_menu_cursor == 0) {
-            /* Rooms */
-            s_rooms_return_screen = SCREEN_MENU;
-            xSemaphoreTake(s_mutex, portMAX_DELAY);
-            s_rooms_cursor = (s_state.selected_room_idx >= 0) ? s_state.selected_room_idx : 0;
-            xSemaphoreGive(s_mutex);
-            s_screen = SCREEN_ROOMS;
-        } else if (s_menu_cursor == 1) {
             /* Favorites (FV:2) */
+            s_favs_return_screen = SCREEN_MENU;
             s_favs_cursor = 0;
+            s_scroll_px = 0;
             xSemaphoreTake(s_mutex, portMAX_DELAY);
             s_state.favs_loading = true;
             s_state.favs_error = false;
             xSemaphoreGive(s_mutex);
             s_screen = SCREEN_FAVORITES;
             enqueue_simple_cmd(SONOS_CMD_LOAD_FAVORITES);
+        } else if (s_menu_cursor == 1) {
+            /* Rooms */
+            s_rooms_return_screen = SCREEN_MENU;
+            s_scroll_px = 0;
+            xSemaphoreTake(s_mutex, portMAX_DELAY);
+            s_rooms_cursor = (s_state.selected_room_idx >= 0) ? s_state.selected_room_idx : 0;
+            xSemaphoreGive(s_mutex);
+            s_screen = SCREEN_ROOMS;
         } else if (s_menu_cursor == 2) {
+            /* Display Rotation: cycle 0 -> 90 -> 180 -> 270 -> 0 */
+            s_rotation = (s_rotation + 1) & 3;
+            oled_gfx_set_rotation((oled_rotation_t)s_rotation);
+            (void)app_config_set_rotation(s_rotation);
+            s_scroll_px = 0;
+            ESP_LOGI(TAG, "Display rotation set to %d deg", s_rotation * 90);
+        } else if (s_menu_cursor == 3) {
             /* Toggle Volume Mode (Group / Solo) */
             bool new_mode = false;
             xSemaphoreTake(s_mutex, portMAX_DELAY);
@@ -585,17 +635,18 @@ static void handle_menu_input(input_event_t evt)
             new_mode = s_state.group_vol_mode;
             xSemaphoreGive(s_mutex);
             (void)app_config_set_group_vol_mode(new_mode);
+            s_scroll_px = 0;
             enqueue_simple_cmd(SONOS_CMD_POLL_NOW);
-        } else if (s_menu_cursor == 3) {
+        } else if (s_menu_cursor == 4) {
             /* Rescan Sonos */
             enqueue_simple_cmd(SONOS_CMD_DISCOVER);
             s_screen = SCREEN_HOME;
             s_scroll_px = 0;
-        } else if (s_menu_cursor == 4) {
+        } else if (s_menu_cursor == 5) {
             /* Wi-Fi Setup (SoftAP Web Portal) */
             enter_portal_screen();
             return;
-        } else if (s_menu_cursor == 5) {
+        } else if (s_menu_cursor == 6) {
             /* System Info */
             s_screen = SCREEN_INFO;
         }
@@ -625,11 +676,13 @@ static void handle_rooms_input(input_event_t evt)
     case INPUT_EVT_ROTATE_CW:
         if (room_count > 0) {
             s_rooms_cursor = clamp_int(s_rooms_cursor + 1, 0, room_count - 1);
+            s_scroll_px = 0;
         }
         break;
     case INPUT_EVT_ROTATE_CCW:
         if (room_count > 0) {
             s_rooms_cursor = clamp_int(s_rooms_cursor - 1, 0, room_count - 1);
+            s_scroll_px = 0;
         }
         break;
     case INPUT_EVT_CON_SHORT:
@@ -651,14 +704,13 @@ static void handle_rooms_input(input_event_t evt)
             /* No rooms yet: trigger rescan */
             enqueue_simple_cmd(SONOS_CMD_DISCOVER);
             s_screen = SCREEN_HOME;
+            s_scroll_px = 0;
         }
         break;
     case INPUT_EVT_BAK_SHORT:
     case INPUT_EVT_BAK_LONG:
         s_screen = s_rooms_return_screen;
-        if (s_screen == SCREEN_HOME) {
-            s_scroll_px = 0;
-        }
+        s_scroll_px = 0;
         break;
     default:
         return;
@@ -682,11 +734,13 @@ static void handle_favorites_input(input_event_t evt)
     case INPUT_EVT_ROTATE_CW:
         if (!loading && fav_count > 0) {
             s_favs_cursor = clamp_int(s_favs_cursor + 1, 0, fav_count - 1);
+            s_scroll_px = 0;
         }
         break;
     case INPUT_EVT_ROTATE_CCW:
         if (!loading && fav_count > 0) {
             s_favs_cursor = clamp_int(s_favs_cursor - 1, 0, fav_count - 1);
+            s_scroll_px = 0;
         }
         break;
     case INPUT_EVT_CON_SHORT:
@@ -737,7 +791,8 @@ static void handle_favorites_input(input_event_t evt)
         break;
     case INPUT_EVT_BAK_SHORT:
     case INPUT_EVT_BAK_LONG:
-        s_screen = SCREEN_MENU;
+        s_screen = s_favs_return_screen;
+        s_scroll_px = 0;
         break;
     default:
         return;
@@ -866,15 +921,19 @@ static void render_current_screen(void)
         grp = s_state.group_vol_mode;
         xSemaphoreGive(s_mutex);
 
-        const char *items[6] = {
-            "Rooms",
+        char rot_label[24];
+        snprintf(rot_label, sizeof(rot_label), "Rotation: %d\xC2\xB0", (s_rotation & 3) * 90);
+
+        const char *items[7] = {
             "Favorites",
+            "Rooms",
+            rot_label,
             grp ? "Volume Mode: Group" : "Volume Mode: Solo",
             "Rescan Sonos",
             "Wi-Fi Setup",
             "System Info",
         };
-        (void)ui_render_menu("Menu", items, 6, s_menu_cursor);
+        (void)ui_render_menu_scroll("Menu", items, 7, s_menu_cursor, s_scroll_px);
     } else if (s_screen == SCREEN_ROOMS) {
         static char room_labels[MAX_SONOS_ROOMS][80];
         const char *ptrs[MAX_SONOS_ROOMS];
@@ -899,10 +958,10 @@ static void render_current_screen(void)
 
         if (count == 0) {
             const char *empty_items[1] = { "(No rooms - Rescan)" };
-            (void)ui_render_menu("Rooms", empty_items, 1, 0);
+            (void)ui_render_menu_scroll("Rooms", empty_items, 1, 0, s_scroll_px);
         } else {
             s_rooms_cursor = clamp_int(s_rooms_cursor, 0, count - 1);
-            (void)ui_render_menu("Rooms", ptrs, count, s_rooms_cursor);
+            (void)ui_render_menu_scroll("Rooms", ptrs, count, s_rooms_cursor, s_scroll_px);
         }
     } else if (s_screen == SCREEN_FAVORITES) {
         static char fav_labels[MAX_SONOS_FAVORITES][96];
@@ -928,13 +987,13 @@ static void render_current_screen(void)
 
         if (loading) {
             const char *loading_items[1] = { "Loading..." };
-            (void)ui_render_menu("Favorites", loading_items, 1, 0);
+            (void)ui_render_menu_scroll("Favorites", loading_items, 1, 0, 0);
         } else if (count == 0) {
             const char *empty_items[1] = { load_err ? "(Load failed - Retry)" : "(No favorites)" };
-            (void)ui_render_menu("Favorites", empty_items, 1, 0);
+            (void)ui_render_menu_scroll("Favorites", empty_items, 1, 0, s_scroll_px);
         } else {
             s_favs_cursor = clamp_int(s_favs_cursor, 0, count - 1);
-            (void)ui_render_menu("Favorites", ptrs, count, s_favs_cursor);
+            (void)ui_render_menu_scroll("Favorites", ptrs, count, s_favs_cursor, s_scroll_px);
         }
     } else if (s_screen == SCREEN_PORTAL) {
         char line0[48];
@@ -1077,8 +1136,12 @@ static void ui_controller_task(void *arg)
             s_display_on = false;
         }
 
-        /* Marquee scroll tick (~100ms) on Home screen */
-        if (s_display_on && s_screen == SCREEN_HOME && (t_ms - last_scroll_ms) >= MARQUEE_TICK_MS) {
+        /* Marquee scroll tick (~100ms) on Home and scrollable menu/list screens */
+        bool marquee_screen = (s_screen == SCREEN_HOME ||
+                               s_screen == SCREEN_MENU ||
+                               s_screen == SCREEN_ROOMS ||
+                               s_screen == SCREEN_FAVORITES);
+        if (s_display_on && marquee_screen && (t_ms - last_scroll_ms) >= MARQUEE_TICK_MS) {
             last_scroll_ms = t_ms;
             s_scroll_px += MARQUEE_STEP_PX;
             xSemaphoreTake(s_mutex, portMAX_DELAY);
@@ -1124,6 +1187,8 @@ esp_err_t app_controller_start(void)
     if (s_sleep_sec < 0) {
         s_sleep_sec = 0;
     }
+    s_rotation = app_config_get_rotation() & 3;
+    oled_gfx_set_rotation((oled_rotation_t)s_rotation);
 
     s_mutex = xSemaphoreCreateMutex();
     if (s_mutex == NULL) {
@@ -1145,7 +1210,7 @@ esp_err_t app_controller_start(void)
         return ESP_ERR_NO_MEM;
     }
 
-    ESP_LOGI(TAG, "Controller started (vol_step=%d, sleep_sec=%d, group_vol=%d)",
-             s_vol_step, s_sleep_sec, (int)s_state.group_vol_mode);
+    ESP_LOGI(TAG, "Controller started (vol_step=%d, sleep_sec=%d, group_vol=%d, rot=%d)",
+             s_vol_step, s_sleep_sec, (int)s_state.group_vol_mode, s_rotation * 90);
     return ESP_OK;
 }
