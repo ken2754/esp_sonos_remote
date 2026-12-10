@@ -194,6 +194,12 @@ esp_err_t wifi_mgr_init(void)
     /* Use MIN_MODEM power save for Wi-Fi + BLE (Matter NimBLE) coexistence */
     esp_wifi_set_ps(WIFI_PS_MIN_MODEM);
 
+    /* Cap Wi-Fi TX power to 14 dBm (56 * 0.25 dBm) to reduce peak current spikes */
+    esp_err_t tx_err = esp_wifi_set_max_tx_power(56);
+    if (tx_err != ESP_OK) {
+        ESP_LOGW(TAG, "esp_wifi_set_max_tx_power(56) failed: %s", esp_err_to_name(tx_err));
+    }
+
     if (sta_netif) {
         esp_netif_ip_info_t ip_info = {0};
         if (esp_netif_get_ip_info(sta_netif, &ip_info) == ESP_OK && ip_info.ip.addr != 0) {

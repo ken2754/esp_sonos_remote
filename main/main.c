@@ -1,6 +1,8 @@
 #include <stdio.h>
 #include "esp_err.h"
 #include "esp_log.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 
 #include "app_config.h"
 #include "app_controller.h"
@@ -17,19 +19,51 @@ static const char *TAG = "main";
 
 void app_main(void)
 {
+    /* 1. Initial power-rail settle delay for USB hub compatibility */
+    vTaskDelay(pdMS_TO_TICKS(300));
     ESP_LOGI(TAG, "Starting ESP32-S3 Sonos Remote");
 
-    /* 1. Initialize NVS and persistent configuration */
+    /* 2. Low-power init first: NVS config, JP font mmap, EC11 + buttons */
     ESP_ERROR_CHECK(app_config_init());
 
-    /* 2. Initialize Japanese bitmap font pack (optional fallback to 5x7 ASCII) */
     esp_err_t font_err = jp_font_init();
     if (font_err != ESP_OK) {
         ESP_LOGW(TAG, "JP font pack unavailable (%s); using built-in 5x7 ASCII",
                  esp_err_to_name(font_err));
     }
 
-    /* 3. Initialize SH1106 128x64 I2C OLED, apply saved rotation, and clear framebuffer */
+    input_mgr_config_t in_cfg = {
+        .gpio_tra = BOARD_PIN_ENC_TRA,
+        .gpio_trb = BOARD_PIN_ENC_TRB,
+        .gpio_psh = BOARD_PIN_ENC_PSH,
+        .gpio_con = BOARD_PIN_BTN_CON,
+        .gpio_bak = BOARD_PIN_BTN_BAK,
+        .counts_per_detent = 4,
+    };
+    ESP_ERROR_CHECK(input_mgr_init(&in_cfg));
+
+    /* 3. Matter Controller & Commissioner BEFORE wifi_mgr_init() and OLED
+     *    (BLE + Wi-Fi RF init runs while OLED 8V charge pump is still OFF) */
+    esp_err_t matter_err = matter_controller_init();
+    if (matter_err != ESP_OK) {
+        ESP_LOGE(TAG, "Matter controller init failed: %s", esp_err_to_name(matter_err));
+    }
+
+    /* 4. Let BLE/RF init current spike settle */
+    vTaskDelay(pdMS_TO_TICKS(300));
+
+    /* 5. Initialize Wi-Fi STA (atop esp_matter's Wi-Fi stack) */
+    esp_err_t wifi_err = wifi_mgr_init();
+    if (wifi_err == ESP_ERR_NOT_FOUND) {
+        ESP_LOGW(TAG, "No Wi-Fi SSID configured; setup portal will auto-start");
+    } else if (wifi_err != ESP_OK) {
+        ESP_LOGE(TAG, "Wi-Fi init failed: %s", esp_err_to_name(wifi_err));
+    }
+
+    /* 6. Let initial Wi-Fi association current spike settle */
+    vTaskDelay(pdMS_TO_TICKS(250));
+
+    /* 7. Initialize SH1106 128x64 I2C OLED last (charge pump starts after RF spikes) */
     int rot = app_config_get_rotation();
     oled_gfx_set_rotation((oled_rotation_t)rot);
     oled_gfx_clear();
@@ -46,41 +80,6 @@ void app_main(void)
         (void)ui_render_boot("Starting...");
     }
 
-    /* 4. Initialize EC11 rotary encoder and PSH/CON/BAK buttons */
-    input_mgr_config_t in_cfg = {
-        .gpio_tra = BOARD_PIN_ENC_TRA,
-        .gpio_trb = BOARD_PIN_ENC_TRB,
-        .gpio_psh = BOARD_PIN_ENC_PSH,
-        .gpio_con = BOARD_PIN_BTN_CON,
-        .gpio_bak = BOARD_PIN_BTN_BAK,
-        .counts_per_detent = 4,
-    };
-    ESP_ERROR_CHECK(input_mgr_init(&in_cfg));
-
-    /* 5. Initialize Matter Controller & Commissioner BEFORE wifi_mgr_init()
-     *    so esp_matter::start() sets up netif, event loop, and Wi-Fi stack first. */
-    if (oled_err == ESP_OK) {
-        (void)ui_render_boot("Starting Matter...");
-    }
-    esp_err_t matter_err = matter_controller_init();
-    if (matter_err != ESP_OK) {
-        ESP_LOGE(TAG, "Matter controller init failed: %s", esp_err_to_name(matter_err));
-    }
-
-    /* 6. Initialize Wi-Fi STA (atop esp_matter's Wi-Fi stack) */
-    if (oled_err == ESP_OK) {
-        (void)ui_render_boot("Connecting Wi-Fi...");
-    }
-    esp_err_t wifi_err = wifi_mgr_init();
-    if (wifi_err == ESP_ERR_NOT_FOUND) {
-        ESP_LOGW(TAG, "No Wi-Fi SSID configured; setup portal will auto-start");
-        if (oled_err == ESP_OK) {
-            (void)ui_render_boot("Starting Wi-Fi Setup...");
-        }
-    } else if (wifi_err != ESP_OK) {
-        ESP_LOGE(TAG, "Wi-Fi init failed: %s", esp_err_to_name(wifi_err));
-    }
-
-    /* 7. Start application controller (UI loop + Sonos worker/poll task) */
+    /* 8. Start application controller (UI loop + Sonos worker/poll task) */
     ESP_ERROR_CHECK(app_controller_start());
 }
