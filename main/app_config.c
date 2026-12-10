@@ -17,6 +17,8 @@ static const char *TAG = "app_config";
 #define KEY_SLEEP_SEC     "sleep_sec"
 #define KEY_GRP_VOL       "grp_vol"
 #define KEY_ROTATION      "rot"
+#define KEY_BRI_ACTIVE    "bri_act"
+#define KEY_BRI_PLAY      "bri_ply"
 #define KEY_AC_IP         "ac_ip"
 
 #ifndef CONFIG_SONOS_REMOTE_WIFI_SSID
@@ -60,8 +62,9 @@ esp_err_t app_config_init(void)
     }
 
     s_initialized = true;
-    ESP_LOGI(TAG, "Config initialized (vol_step=%d, sleep_sec=%d)",
-             app_config_get_vol_step(), app_config_get_sleep_sec());
+    ESP_LOGI(TAG, "Config initialized (vol_step=%d, sleep_sec=%d, bri=%d/%d)",
+             app_config_get_vol_step(), app_config_get_sleep_sec(),
+             app_config_get_active_brightness(), app_config_get_play_brightness());
     return ESP_OK;
 }
 
@@ -368,6 +371,76 @@ esp_err_t app_config_set_ac_ip(const char *ip)
         }
     }
 
+    if (err == ESP_OK) {
+        err = nvs_commit(handle);
+    }
+    nvs_close(handle);
+    return err;
+}
+
+int app_config_get_active_brightness(void)
+{
+    uint8_t val = 4;
+    nvs_handle_t handle;
+    if (nvs_open(NVS_NAMESPACE, NVS_READONLY, &handle) == ESP_OK) {
+        if (nvs_get_u8(handle, KEY_BRI_ACTIVE, &val) != ESP_OK || val < 1 || val > 4) {
+            val = 4;
+        }
+        nvs_close(handle);
+    }
+    return (int)val;
+}
+
+esp_err_t app_config_set_active_brightness(int level)
+{
+    if (level < 1) {
+        level = 1;
+    } else if (level > 4) {
+        level = 4;
+    }
+
+    nvs_handle_t handle;
+    esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READWRITE, &handle);
+    if (err != ESP_OK) {
+        return err;
+    }
+
+    err = nvs_set_u8(handle, KEY_BRI_ACTIVE, (uint8_t)level);
+    if (err == ESP_OK) {
+        err = nvs_commit(handle);
+    }
+    nvs_close(handle);
+    return err;
+}
+
+int app_config_get_play_brightness(void)
+{
+    uint8_t val = 2;
+    nvs_handle_t handle;
+    if (nvs_open(NVS_NAMESPACE, NVS_READONLY, &handle) == ESP_OK) {
+        if (nvs_get_u8(handle, KEY_BRI_PLAY, &val) != ESP_OK || val > 4) {
+            val = 2;
+        }
+        nvs_close(handle);
+    }
+    return (int)val;
+}
+
+esp_err_t app_config_set_play_brightness(int level)
+{
+    if (level < 0) {
+        level = 0;
+    } else if (level > 4) {
+        level = 4;
+    }
+
+    nvs_handle_t handle;
+    esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READWRITE, &handle);
+    if (err != ESP_OK) {
+        return err;
+    }
+
+    err = nvs_set_u8(handle, KEY_BRI_PLAY, (uint8_t)level);
     if (err == ESP_OK) {
         err = nvs_commit(handle);
     }

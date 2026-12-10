@@ -18,7 +18,7 @@ ESP32-S3-WROOM-1-N16R8 + 1.3インチ SH1106 I2C OLED + EC11 ロータリーエ�
 - **Matter スマートプラグ連携（ECHONET Lite + 手動トリガ）**:
   - バックグラウンドでエアコン運転状態（ECHONET Lite）を監視し、電源変化に連動して **第1スマートプラグを双方向（OFF↔ON）制御**
   - ホーム画面の `PSH` 長押しで **第2スマートプラグへ 1-way ON（OFF→ON）コマンド送信**
-- **OLED 自動スリープ**: 無操作時に OLED を自動消灯し、次の操作でスムーズに復帰（焼き付き防止）
+- **OLED 自動スリープ / 5 段階輝度制御**: 通常時輝度（`1〜4`）と Sonos 再生中スリープ時の輝度（`0=消灯 / 1〜4`）を本体メニューおよび Web ポータルから個別設定可能。再生中ディム時は焼き付き防止のため曲名・アーティスト名のみ表示（枠線・アイコン・音量バー等を非表示）し、一時停止・停止中のタイムアウト時は完全消灯
 
 ---
 
@@ -49,7 +49,7 @@ ESP32-S3-N16R8 では **GPIO35〜37 が Octal PSRAM に使用される** ため�
 
 ## 操作方法・キーバインド
 
-ボタンの長押し判定は約 `650ms`、デバウンスは約 `25ms` です。OLED が自動スリープ中の場合、最初の入力で画面が復帰します。
+ボタンの長押し判定は約 `650ms`、デバウンスは約 `25ms` です。無操作タイムアウト後、Sonos 再生中はディム輝度で曲名・アーティスト名のみを表示（操作時は即座に通常輝度・通常画面へ復帰して実行）、一時停止・停止中は完全消灯（最初の入力で画面復帰）します。
 
 ### ホーム画面（Now Playing）
 
@@ -75,10 +75,12 @@ ESP32-S3-N16R8 では **GPIO35〜37 が Octal PSRAM に使用される** ため�
 1. `Favorites`: Sonos お気に入り（`FV:2`）一覧を名前昇順で表示し、選択項目を再生
 2. `Rooms`: 検出された Sonos ルーム一覧から操作対象を選択（NVS に保存）
 3. `Rotation`: 画面回転を `0° → 90° → 180° → 270°` の 4 方向で切替（NVS に保存）
-4. `Volume Mode: Group` / `Volume Mode: Solo`: グループ音量 / 個別音量の切替（NVS に保存）
-5. `Rescan Sonos`: SSDP + ZoneGroupTopology による再探索
-6. `Wi-Fi Setup`: SoftAP Web 設定ポータルを起動
-7. `System Info`: 端末 IP、Wi-Fi RSSI、選択中ルーム IP を表示
+4. `Brightness`: 通常時の画面輝度を `1 Min / 2 Low / 3 High / 4 Max` で切替・即時反映（NVS に保存）
+5. `Dim Level`: 再生中スリープ時の画面輝度を `0 Off / 1 Min / 2 Low / 3 High / 4 Max` で切替・ライブプレビュー（NVS に保存）
+6. `Volume Mode: Group` / `Volume Mode: Solo`: グループ音量 / 個別音量の切替（NVS に保存）
+7. `Rescan Sonos`: SSDP + ZoneGroupTopology による再探索
+8. `Wi-Fi Setup`: SoftAP Web 設定ポータルを起動
+9. `System Info`: 端末 IP、Wi-Fi RSSI、選択中ルーム IP を表示
 
 ---
 
@@ -99,6 +101,8 @@ ESP32-S3-N16R8 では **GPIO35〜37 が Octal PSRAM に使用される** ため�
    - **Default Room Name**（起動時に優先選択する Sonos ルーム名）
    - **Volume Step**（1 クリックあたりの音量変化量: `1〜10`、デフォルト `2`）
    - **OLED Sleep Timeout**（自動消灯までの秒数: `0〜600`、`0` で無効、デフォルト `45`）
+   - **Active Brightness**（通常時の画面輝度: `1=Min / 2=Low / 3=High / 4=Max`、デフォルト `4`）
+   - **Playback Sleep Brightness**（再生中スリープ時の画面輝度: `0=Off / 1=Min / 2=Low / 3=High / 4=Max`、デフォルト `2`）
    - **Display Rotation**（画面回転: `0°` / `90°` / `180°` / `270°`、デフォルト `0°`）
    - **Group Volume Mode**（グループ全体音量を操作するかどうかのチェックボックス）
    - **AC IP Address (ECHONET Lite)**（エアコン電源連動用の監視先 IPv4 アドレス、NVS `"app_cfg"/"ac_ip"` に保存）

@@ -301,6 +301,44 @@ esp_err_t ui_render_now_playing(const ui_now_playing_t *state, int scroll_px)
     return sh1106_flush(oled_gfx_get_fb());
 }
 
+esp_err_t ui_render_now_playing_dim(const ui_now_playing_t *state, int scroll_px)
+{
+    if (!state) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    const jp_font_t *f12 = font_12();
+    const jp_font_t *f14 = font_14();
+    const bool portrait = is_portrait();
+    const int w = oled_gfx_width();
+    const int pad_x = 2;
+    const int max_w = w - pad_x * 2;
+
+    const char *title = (state->title && *state->title) ? state->title : "";
+    const char *artist = (state->artist && *state->artist) ? state->artist : "";
+
+    oled_gfx_clear();
+
+    if (!*title && !*artist) {
+        const char *fallback = "Playing...";
+        int fw = oled_gfx_measure_text(f12, fallback);
+        int fx = (fw < max_w) ? ((w - fw) / 2) : pad_x;
+        int fy = portrait ? 56 : 26;
+        oled_gfx_draw_text_clipped(fx, fy, pad_x, max_w, f12, fallback, true);
+    } else {
+        int title_y = portrait ? 44 : 16;
+        int artist_y = portrait ? 66 : 36;
+        if (*title) {
+            oled_gfx_draw_text_marquee(pad_x, title_y, max_w, f14, title, scroll_px, true);
+        }
+        if (*artist) {
+            oled_gfx_draw_text_marquee(pad_x, artist_y, max_w, f12, artist, scroll_px, true);
+        }
+    }
+
+    return sh1106_flush(oled_gfx_get_fb());
+}
+
 esp_err_t ui_render_menu_scroll(const char *title, const char *const *items,
                                 int count, int selected_idx, int scroll_px)
 {

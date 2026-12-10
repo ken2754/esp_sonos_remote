@@ -206,9 +206,14 @@ esp_err_t wifi_mgr_init(void)
             xEventGroupSetBits(s_wifi_events, WIFI_CONNECTED_BIT);
             ESP_LOGI(TAG, "Wi-Fi already connected, IP: %s", ip_buf);
         } else {
-            esp_err_t conn_err = esp_wifi_connect();
-            if (conn_err != ESP_OK && conn_err != ESP_ERR_WIFI_CONN && conn_err != ESP_ERR_WIFI_STATE) {
-                ESP_LOGW(TAG, "esp_wifi_connect returned %s", esp_err_to_name(conn_err));
+            wifi_ap_record_t ap_info;
+            if (esp_wifi_sta_get_ap_info(&ap_info) == ESP_OK) {
+                ESP_LOGI(TAG, "Wi-Fi STA already associated with AP (waiting for DHCP)");
+            } else {
+                esp_err_t conn_err = esp_wifi_connect();
+                if (conn_err != ESP_OK && conn_err != ESP_ERR_WIFI_CONN && conn_err != ESP_ERR_WIFI_STATE) {
+                    ESP_LOGW(TAG, "esp_wifi_connect returned %s", esp_err_to_name(conn_err));
+                }
             }
         }
     }

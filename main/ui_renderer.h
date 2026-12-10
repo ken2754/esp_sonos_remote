@@ -39,6 +39,12 @@ esp_err_t ui_render_boot(const char *status_line);
 esp_err_t ui_render_now_playing(const ui_now_playing_t *state, int scroll_px);
 
 /**
+ * @brief Render minimal dim-mode Now Playing screen (track title and artist only,
+ *        hiding all static icons/dividers/bars to minimize OLED burn-in) and flush.
+ */
+esp_err_t ui_render_now_playing_dim(const ui_now_playing_t *state, int scroll_px);
+
+/**
  * @brief Render a scrollable list menu with horizontal marquee scrolling on the
  *        selected item (4 rows in Landscape 128x64, up to 7 rows in Portrait 64x128).
  */

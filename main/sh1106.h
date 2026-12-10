@@ -42,6 +42,14 @@ esp_err_t sh1106_set_power(bool on);
 esp_err_t sh1106_set_contrast(uint8_t val);
 
 /**
+ * @brief Set hardware brightness level (0=OFF, 1=Min, 2=Low, 3=High, 4=Max).
+ *
+ * Leaves SH1106 pump voltage (0x32), pre-charge (0xD9=0x22), and VCOMH (0xDB=0x35)
+ * untouched at init defaults, adjusting contrast (0x81) cleanly with Display ON (0xAF).
+ */
+esp_err_t sh1106_set_brightness_level(int level);
+
+/**
  * @brief Query whether the OLED display is currently powered on.
  */
 bool sh1106_is_powered_on(void);

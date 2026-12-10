@@ -161,6 +161,42 @@ esp_err_t sh1106_set_contrast(uint8_t val)
     return sh1106_send_cmds(cmds, sizeof(cmds));
 }
 
+esp_err_t sh1106_set_brightness_level(int level)
+{
+    if (!s_i2c_dev) {
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    if (level < 0) {
+        level = 0;
+    } else if (level > 4) {
+        level = 4;
+    }
+
+    if (level == 0) {
+        esp_err_t err = sh1106_set_power(false);
+        ESP_LOGI(TAG, "Brightness level=0 (OFF) -> %s", esp_err_to_name(err));
+        return err;
+    }
+
+    static const uint8_t s_contrast[4] = {
+        0x00, /* 1: Min */
+        0x18, /* 2: Low */
+        0x60, /* 3: High */
+        0xCF, /* 4: Max */
+    };
+
+    uint8_t contrast = s_contrast[level - 1];
+    esp_err_t err = sh1106_set_contrast(contrast);
+    if (err == ESP_OK) {
+        err = sh1106_set_power(true);
+    }
+
+    ESP_LOGI(TAG, "Brightness level=%d (contrast=0x%02X) -> %s",
+             level, contrast, esp_err_to_name(err));
+    return err;
+}
+
 bool sh1106_is_powered_on(void)
 {
     return s_powered_on;

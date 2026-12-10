@@ -38,6 +38,12 @@ static const char *TAG = "app_ctrl";
 #define WIFI_AUTO_PORTAL_MS     20000
 
 typedef enum {
+    DISP_NORMAL = 0,
+    DISP_DIM,
+    DISP_OFF,
+} disp_state_t;
+
+typedef enum {
     SONOS_CMD_DISCOVER = 0,
     SONOS_CMD_POLL_NOW,
     SONOS_CMD_SET_VOLUME,
@@ -90,7 +96,10 @@ static int s_rooms_cursor = 0;
 static int s_favs_cursor = 0;
 static int s_scroll_px = 0;
 static int s_rotation = 0;
-static bool s_display_on = true;
+static disp_state_t s_disp_state = DISP_NORMAL;
+static int s_active_bri = 4;
+static int s_play_bri = 2;
+static bool s_dim_preview_active = false;
 static int s_vol_step = 2;
 static int s_sleep_sec = 45;
 static bool s_vol_dirty = false;
@@ -175,13 +184,53 @@ static void enqueue_simple_cmd(sonos_cmd_type_t type)
     enqueue_cmd(&cmd);
 }
 
+static const char *brightness_level_label(int level)
+{
+    switch (level) {
+    case 0:  return "0 Off";
+    case 1:  return "1 Min";
+    case 2:  return "2 Low";
+    case 3:  return "3 High";
+    default: return "4 Max";
+    }
+}
+
+static void end_dim_preview(void)
+{
+    if (s_dim_preview_active) {
+        s_dim_preview_active = false;
+        if (s_disp_state == DISP_NORMAL) {
+            (void)sh1106_set_brightness_level(s_active_bri);
+        }
+    }
+}
+
+static void set_disp_state(disp_state_t target)
+{
+    if (s_disp_state == target) {
+        return;
+    }
+    s_dim_preview_active = false;
+    if (target == DISP_NORMAL) {
+        (void)sh1106_set_brightness_level(s_active_bri);
+        xSemaphoreTake(s_mutex, portMAX_DELAY);
+        s_state.ui_dirty = true;
+        xSemaphoreGive(s_mutex);
+    } else if (target == DISP_DIM) {
+        (void)sh1106_set_brightness_level(s_play_bri);
+        xSemaphoreTake(s_mutex, portMAX_DELAY);
+        s_state.ui_dirty = true;
+        xSemaphoreGive(s_mutex);
+    } else {
+        (void)sh1106_set_brightness_level(0);
+    }
+    s_disp_state = target;
+}
+
 static void enter_portal_screen(void)
 {
     s_screen = SCREEN_PORTAL;
-    if (!s_display_on) {
-        (void)sh1106_set_power(true);
-        s_display_on = true;
-    }
+    set_disp_state(DISP_NORMAL);
     if (!wifi_portal_is_active()) {
         esp_err_t err = wifi_portal_start();
         if (err != ESP_OK) {
@@ -583,14 +632,16 @@ static void handle_home_input(input_event_t evt, int64_t t_ms)
 
 static void handle_menu_input(input_event_t evt)
 {
-    const int menu_count = 7;
+    const int menu_count = 9;
 
     switch (evt) {
     case INPUT_EVT_ROTATE_CW:
+        end_dim_preview();
         s_menu_cursor = clamp_int(s_menu_cursor + 1, 0, menu_count - 1);
         s_scroll_px = 0;
         break;
     case INPUT_EVT_ROTATE_CCW:
+        end_dim_preview();
         s_menu_cursor = clamp_int(s_menu_cursor - 1, 0, menu_count - 1);
         s_scroll_px = 0;
         break;
@@ -598,6 +649,7 @@ static void handle_menu_input(input_event_t evt)
     case INPUT_EVT_PSH_SHORT:
         if (s_menu_cursor == 0) {
             /* Favorites (FV:2) */
+            end_dim_preview();
             s_favs_return_screen = SCREEN_MENU;
             s_favs_cursor = 0;
             s_scroll_px = 0;
@@ -609,6 +661,7 @@ static void handle_menu_input(input_event_t evt)
             enqueue_simple_cmd(SONOS_CMD_LOAD_FAVORITES);
         } else if (s_menu_cursor == 1) {
             /* Rooms */
+            end_dim_preview();
             s_rooms_return_screen = SCREEN_MENU;
             s_scroll_px = 0;
             xSemaphoreTake(s_mutex, portMAX_DELAY);
@@ -617,13 +670,38 @@ static void handle_menu_input(input_event_t evt)
             s_screen = SCREEN_ROOMS;
         } else if (s_menu_cursor == 2) {
             /* Display Rotation: cycle 0 -> 90 -> 180 -> 270 -> 0 */
+            end_dim_preview();
             s_rotation = (s_rotation + 1) & 3;
             oled_gfx_set_rotation((oled_rotation_t)s_rotation);
             (void)app_config_set_rotation(s_rotation);
             s_scroll_px = 0;
             ESP_LOGI(TAG, "Display rotation set to %d deg", s_rotation * 90);
         } else if (s_menu_cursor == 3) {
+            /* Active Brightness: cycle 1 -> 2 -> 3 -> 4 -> 1 */
+            s_dim_preview_active = false;
+            s_active_bri = (s_active_bri % 4) + 1;
+            (void)app_config_set_active_brightness(s_active_bri);
+            (void)sh1106_set_brightness_level(s_active_bri);
+            s_scroll_px = 0;
+            ESP_LOGI(TAG, "Active brightness set to %d", s_active_bri);
+        } else if (s_menu_cursor == 4) {
+            /* Playback Sleep Dim Level: cycle 0 -> 1 -> 2 -> 3 -> 4 -> 0 */
+            s_play_bri = (s_play_bri + 1) % 5;
+            (void)app_config_set_play_brightness(s_play_bri);
+            if (s_play_bri >= 1) {
+                /* Live preview until cursor moves or menu exits */
+                (void)sh1106_set_brightness_level(s_play_bri);
+                s_dim_preview_active = true;
+            } else {
+                /* Keep menu visible at active brightness when set to 0 Off */
+                (void)sh1106_set_brightness_level(s_active_bri);
+                s_dim_preview_active = false;
+            }
+            s_scroll_px = 0;
+            ESP_LOGI(TAG, "Playback dim level set to %d", s_play_bri);
+        } else if (s_menu_cursor == 5) {
             /* Toggle Volume Mode (Group / Solo) */
+            end_dim_preview();
             bool new_mode = false;
             xSemaphoreTake(s_mutex, portMAX_DELAY);
             s_state.group_vol_mode = !s_state.group_vol_mode;
@@ -632,22 +710,26 @@ static void handle_menu_input(input_event_t evt)
             (void)app_config_set_group_vol_mode(new_mode);
             s_scroll_px = 0;
             enqueue_simple_cmd(SONOS_CMD_POLL_NOW);
-        } else if (s_menu_cursor == 4) {
+        } else if (s_menu_cursor == 6) {
             /* Rescan Sonos */
+            end_dim_preview();
             enqueue_simple_cmd(SONOS_CMD_DISCOVER);
             s_screen = SCREEN_HOME;
             s_scroll_px = 0;
-        } else if (s_menu_cursor == 5) {
+        } else if (s_menu_cursor == 7) {
             /* Wi-Fi Setup (SoftAP Web Portal) */
+            end_dim_preview();
             enter_portal_screen();
             return;
-        } else if (s_menu_cursor == 6) {
+        } else if (s_menu_cursor == 8) {
             /* System Info */
+            end_dim_preview();
             s_screen = SCREEN_INFO;
         }
         break;
     case INPUT_EVT_BAK_SHORT:
     case INPUT_EVT_BAK_LONG:
+        end_dim_preview();
         s_screen = SCREEN_HOME;
         s_scroll_px = 0;
         break;
@@ -838,6 +920,27 @@ static void handle_info_input(input_event_t evt)
 
 static void render_current_screen(void)
 {
+    if (s_disp_state == DISP_DIM) {
+        char title_buf[128] = {0};
+        char artist_buf[96] = {0};
+        ui_now_playing_t ui;
+        memset(&ui, 0, sizeof(ui));
+
+        xSemaphoreTake(s_mutex, portMAX_DELAY);
+        if (s_state.scroll_reset) {
+            s_scroll_px = 0;
+            s_state.scroll_reset = false;
+        }
+        snprintf(title_buf, sizeof(title_buf), "%s", s_state.now_playing.title);
+        snprintf(artist_buf, sizeof(artist_buf), "%s", s_state.now_playing.artist);
+        xSemaphoreGive(s_mutex);
+
+        ui.title = title_buf;
+        ui.artist = artist_buf;
+        (void)ui_render_now_playing_dim(&ui, s_scroll_px);
+        return;
+    }
+
     bool wifi_up = wifi_mgr_is_connected();
     int rssi = wifi_mgr_get_rssi();
 
@@ -917,18 +1020,24 @@ static void render_current_screen(void)
         xSemaphoreGive(s_mutex);
 
         char rot_label[24];
+        char bri_label[28];
+        char dim_label[28];
         snprintf(rot_label, sizeof(rot_label), "Rotation: %d\xC2\xB0", (s_rotation & 3) * 90);
+        snprintf(bri_label, sizeof(bri_label), "Brightness: %s", brightness_level_label(s_active_bri));
+        snprintf(dim_label, sizeof(dim_label), "Dim Level: %s", brightness_level_label(s_play_bri));
 
-        const char *items[7] = {
+        const char *items[9] = {
             "Favorites",
             "Rooms",
             rot_label,
+            bri_label,
+            dim_label,
             grp ? "Volume Mode: Group" : "Volume Mode: Solo",
             "Rescan Sonos",
             "Wi-Fi Setup",
             "System Info",
         };
-        (void)ui_render_menu_scroll("Menu", items, 7, s_menu_cursor, s_scroll_px);
+        (void)ui_render_menu_scroll("Menu", items, 9, s_menu_cursor, s_scroll_px);
     } else if (s_screen == SCREEN_ROOMS) {
         static char room_labels[MAX_SONOS_ROOMS][80];
         const char *ptrs[MAX_SONOS_ROOMS];
@@ -1064,14 +1173,14 @@ static void ui_controller_task(void *arg)
 
         if (got_evt) {
             s_last_activity_ms = t_ms;
-            if (!s_display_on) {
-                /* First input on wake turns display back on cleanly */
-                (void)sh1106_set_power(true);
-                s_display_on = true;
-                xSemaphoreTake(s_mutex, portMAX_DELAY);
-                s_state.ui_dirty = true;
-                xSemaphoreGive(s_mutex);
+            if (s_disp_state == DISP_OFF) {
+                /* First input on wake from full OFF restores normal brightness and is consumed */
+                set_disp_state(DISP_NORMAL);
             } else {
+                if (s_disp_state == DISP_DIM) {
+                    /* Screen was already visible: brighten immediately and execute action */
+                    set_disp_state(DISP_NORMAL);
+                }
                 switch (s_screen) {
                 case SCREEN_HOME:      handle_home_input(evt, t_ms); break;
                 case SCREEN_MENU:      handle_menu_input(evt); break;
@@ -1124,19 +1233,40 @@ static void ui_controller_task(void *arg)
             xSemaphoreGive(s_mutex);
         }
 
-        /* OLED auto-sleep (kept awake while SoftAP setup portal is active) */
-        if (s_display_on && s_screen != SCREEN_PORTAL && s_sleep_sec > 0 &&
+        /* OLED auto-dim / auto-sleep (kept at normal brightness while SoftAP portal is active) */
+        if (s_screen != SCREEN_PORTAL && s_sleep_sec > 0 &&
             (t_ms - s_last_activity_ms) >= ((int64_t)s_sleep_sec * 1000)) {
-            (void)sh1106_set_power(false);
-            s_display_on = false;
+            sonos_transport_state_t st = SONOS_STATE_UNKNOWN;
+            xSemaphoreTake(s_mutex, portMAX_DELAY);
+            st = s_state.now_playing.state;
+            xSemaphoreGive(s_mutex);
+
+            if (s_disp_state == DISP_NORMAL) {
+                if ((st == SONOS_STATE_PLAYING || st == SONOS_STATE_TRANSITIONING) && s_play_bri >= 1) {
+                    set_disp_state(DISP_DIM);
+                } else {
+                    set_disp_state(DISP_OFF);
+                }
+            } else if (s_disp_state == DISP_DIM) {
+                if ((st != SONOS_STATE_PLAYING && st != SONOS_STATE_TRANSITIONING) || s_play_bri == 0) {
+                    set_disp_state(DISP_OFF);
+                }
+            } else { /* DISP_OFF */
+                if (st == SONOS_STATE_PLAYING && s_play_bri >= 1) {
+                    set_disp_state(DISP_DIM);
+                }
+            }
         }
 
-        /* Marquee scroll tick (~100ms) on Home and scrollable menu/list screens */
-        bool marquee_screen = (s_screen == SCREEN_HOME ||
+        bool disp_visible = (s_disp_state != DISP_OFF);
+
+        /* Marquee scroll tick (~100ms) on Home, scrollable menus, and DISP_DIM */
+        bool marquee_screen = (s_disp_state == DISP_DIM ||
+                               s_screen == SCREEN_HOME ||
                                s_screen == SCREEN_MENU ||
                                s_screen == SCREEN_ROOMS ||
                                s_screen == SCREEN_FAVORITES);
-        if (s_display_on && marquee_screen && (t_ms - last_scroll_ms) >= MARQUEE_TICK_MS) {
+        if (disp_visible && marquee_screen && (t_ms - last_scroll_ms) >= MARQUEE_TICK_MS) {
             last_scroll_ms = t_ms;
             s_scroll_px += MARQUEE_STEP_PX;
             xSemaphoreTake(s_mutex, portMAX_DELAY);
@@ -1145,15 +1275,15 @@ static void ui_controller_task(void *arg)
         }
 
         /* Periodic System Info refresh */
-        if (s_display_on && s_screen == SCREEN_INFO && (t_ms - last_info_ms) >= INFO_REFRESH_MS) {
+        if (disp_visible && s_screen == SCREEN_INFO && (t_ms - last_info_ms) >= INFO_REFRESH_MS) {
             last_info_ms = t_ms;
             xSemaphoreTake(s_mutex, portMAX_DELAY);
             s_state.ui_dirty = true;
             xSemaphoreGive(s_mutex);
         }
 
-        /* Flush UI if dirty and display is awake */
-        if (s_display_on) {
+        /* Flush UI if dirty and display is visible (DISP_NORMAL or DISP_DIM) */
+        if (disp_visible) {
             bool dirty = false;
             xSemaphoreTake(s_mutex, portMAX_DELAY);
             dirty = s_state.ui_dirty;
@@ -1184,6 +1314,8 @@ esp_err_t app_controller_start(void)
     }
     s_rotation = app_config_get_rotation() & 3;
     oled_gfx_set_rotation((oled_rotation_t)s_rotation);
+    s_active_bri = clamp_int(app_config_get_active_brightness(), 1, 4);
+    s_play_bri = clamp_int(app_config_get_play_brightness(), 0, 4);
 
     s_mutex = xSemaphoreCreateMutex();
     if (s_mutex == NULL) {
@@ -1205,7 +1337,7 @@ esp_err_t app_controller_start(void)
         return ESP_ERR_NO_MEM;
     }
 
-    ESP_LOGI(TAG, "Controller started (vol_step=%d, sleep_sec=%d, group_vol=%d, rot=%d)",
-             s_vol_step, s_sleep_sec, (int)s_state.group_vol_mode, s_rotation * 90);
+    ESP_LOGI(TAG, "Controller started (vol_step=%d, sleep_sec=%d, group_vol=%d, rot=%d, bri_act=%d, bri_ply=%d)",
+             s_vol_step, s_sleep_sec, (int)s_state.group_vol_mode, s_rotation * 90, s_active_bri, s_play_bri);
     return ESP_OK;
 }

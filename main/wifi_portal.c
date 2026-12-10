@@ -122,6 +122,8 @@ static esp_err_t root_get_handler(httpd_req_t *req)
     int sleep_sec = app_config_get_sleep_sec();
     bool group_vol = app_config_get_group_vol_mode();
     int rotation = app_config_get_rotation();
+    int bri_act = app_config_get_active_brightness();
+    int bri_ply = app_config_get_play_brightness();
 
     char esc_ssid[128];
     char esc_room[256];
@@ -207,6 +209,32 @@ static esp_err_t root_get_handler(httpd_req_t *req)
         "</select>"
         "<label class='chk'><input type='checkbox' name='group_vol' value='1'%s> Group Volume Mode / グループ音量</label>"
         "<p class='hint'>チェック時はグループ全体、未チェック時は個別スピーカーの音量を操作します。</p>"
+        "</div>",
+        esc_room, vol_step, sleep_sec,
+        rotation == 0 ? " selected" : "",
+        rotation == 1 ? " selected" : "",
+        rotation == 2 ? " selected" : "",
+        rotation == 3 ? " selected" : "",
+        group_vol ? " checked" : "");
+    httpd_resp_sendstr_chunk(req, chunk);
+
+    snprintf(chunk, sizeof(chunk),
+        "<div class='card'>"
+        "<label>Active Brightness / 通常時の画面輝度</label>"
+        "<select name='bri_act'>"
+        "<option value='4'%s>4 - Max (最大)</option>"
+        "<option value='3'%s>3 - High (高)</option>"
+        "<option value='2'%s>2 - Low (低)</option>"
+        "<option value='1'%s>1 - Min (最小)</option>"
+        "</select>"
+        "<label>Playback Sleep Brightness / 再生中スリープ時の輝度</label>"
+        "<select name='bri_ply'>"
+        "<option value='4'%s>4 - Max (最大)</option>"
+        "<option value='3'%s>3 - High (高)</option>"
+        "<option value='2'%s>2 - Low (低・既定)</option>"
+        "<option value='1'%s>1 - Min (最小)</option>"
+        "<option value='0'%s>0 - Off (消灯)</option>"
+        "</select>"
         "</div>"
         "<div class='card'>"
         "<label>AC IP Address (ECHONET Lite) / エアコン IP アドレス</label>"
@@ -215,12 +243,15 @@ static esp_err_t root_get_handler(httpd_req_t *req)
         "</div>"
         "<button class='save' type='submit'>保存して再起動 / Save &amp; Reboot</button>"
         "</form></body></html>",
-        esc_room, vol_step, sleep_sec,
-        rotation == 0 ? " selected" : "",
-        rotation == 1 ? " selected" : "",
-        rotation == 2 ? " selected" : "",
-        rotation == 3 ? " selected" : "",
-        group_vol ? " checked" : "",
+        bri_act == 4 ? " selected" : "",
+        bri_act == 3 ? " selected" : "",
+        bri_act == 2 ? " selected" : "",
+        bri_act == 1 ? " selected" : "",
+        bri_ply == 4 ? " selected" : "",
+        bri_ply == 3 ? " selected" : "",
+        bri_ply == 2 ? " selected" : "",
+        bri_ply == 1 ? " selected" : "",
+        bri_ply == 0 ? " selected" : "",
         esc_ac_ip);
     httpd_resp_sendstr_chunk(req, chunk);
     httpd_resp_sendstr_chunk(req, NULL);
@@ -263,6 +294,8 @@ static esp_err_t save_post_handler(httpd_req_t *req)
     int new_vol_step = app_config_get_vol_step();
     int new_sleep_sec = app_config_get_sleep_sec();
     int new_rot = app_config_get_rotation();
+    int new_bri_act = app_config_get_active_brightness();
+    int new_bri_ply = app_config_get_play_brightness();
     bool new_group_vol = false;
     bool has_ssid = false;
     bool has_room = false;
@@ -303,6 +336,14 @@ static esp_err_t save_post_handler(httpd_req_t *req)
                 char tmp[16];
                 url_decode(tmp, val, sizeof(tmp));
                 new_rot = atoi(tmp);
+            } else if (strcmp(key, "bri_act") == 0) {
+                char tmp[16];
+                url_decode(tmp, val, sizeof(tmp));
+                new_bri_act = atoi(tmp);
+            } else if (strcmp(key, "bri_ply") == 0) {
+                char tmp[16];
+                url_decode(tmp, val, sizeof(tmp));
+                new_bri_ply = atoi(tmp);
             } else if (strcmp(key, "group_vol") == 0) {
                 new_group_vol = true;
             }
@@ -333,10 +374,14 @@ static esp_err_t save_post_handler(httpd_req_t *req)
     app_config_set_vol_step(new_vol_step);
     app_config_set_sleep_sec(new_sleep_sec);
     app_config_set_rotation(new_rot);
+    app_config_set_active_brightness(new_bri_act);
+    app_config_set_play_brightness(new_bri_ply);
     app_config_set_group_vol_mode(new_group_vol);
 
-    ESP_LOGI(TAG, "Settings saved via portal (vol_step=%d, sleep_sec=%d, rot=%d, group_vol=%d). Rebooting in 1.5s...",
-             app_config_get_vol_step(), app_config_get_sleep_sec(), app_config_get_rotation(), new_group_vol ? 1 : 0);
+    ESP_LOGI(TAG, "Settings saved via portal (vol_step=%d, sleep_sec=%d, rot=%d, bri=%d/%d, group_vol=%d). Rebooting in 1.5s...",
+             app_config_get_vol_step(), app_config_get_sleep_sec(), app_config_get_rotation(),
+             app_config_get_active_brightness(), app_config_get_play_brightness(),
+             new_group_vol ? 1 : 0);
 
     httpd_resp_set_type(req, "text/html; charset=utf-8");
     httpd_resp_send(req,

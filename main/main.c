@@ -40,7 +40,9 @@ void app_main(void)
     if (oled_err != ESP_OK) {
         ESP_LOGE(TAG, "SH1106 init failed: %s", esp_err_to_name(oled_err));
     } else {
-        ESP_LOGI(TAG, "OLED initialized (rotation=%d deg)", (rot & 3) * 90);
+        int active_bri = app_config_get_active_brightness();
+        (void)sh1106_set_brightness_level(active_bri);
+        ESP_LOGI(TAG, "OLED initialized (rotation=%d deg, brightness=%d)", (rot & 3) * 90, active_bri);
         (void)ui_render_boot("Starting...");
     }
 

@@ -108,6 +108,26 @@ esp_err_t app_config_get_ac_ip(char *buf, size_t max_len);
  */
 esp_err_t app_config_set_ac_ip(const char *ip);
 
+/**
+ * @brief Get active OLED brightness level (1..4: 1=Ultra Low, 2=Low, 3=Medium, 4=Max). Default 4.
+ */
+int app_config_get_active_brightness(void);
+
+/**
+ * @brief Save active OLED brightness level to NVS (clamped 1..4).
+ */
+esp_err_t app_config_set_active_brightness(int level);
+
+/**
+ * @brief Get playback-sleep OLED brightness level (0..4: 0=Off, 1=Ultra Low..4=Max). Default 2.
+ */
+int app_config_get_play_brightness(void);
+
+/**
+ * @brief Save playback-sleep OLED brightness level to NVS (clamped 0..4).
+ */
+esp_err_t app_config_set_play_brightness(int level);
+
 #ifdef __cplusplus
 }
 #endif
